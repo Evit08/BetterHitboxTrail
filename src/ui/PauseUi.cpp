@@ -679,8 +679,6 @@ namespace hitboxtrail
                     toggleRow("Hitbox Between Frames", "hitbox-between-frames", true, false,
                               "When using CBF or CBS, this also records a hitbox position at the exact sub-tick moment a click/release occurs. "
                               "Turn off to only record hitbox positions on regular game ticks, since sub-tick hitboxes aren't actual collision points.");
-                    toggleRow("Collision Overlap", "collision-overlap-enabled", true, false,
-                              "Highlights the area where the player hitbox overlaps the object that caused a collision.");
                     break;
 
                 case 3: // Clicks
@@ -702,6 +700,8 @@ namespace hitboxtrail
                     toggleRow("Fill Hitbox", "fill-hitbox", false);
                     addNumber({"Fill Opacity", "fill-opacity", 0.25, 100, 5, 0, 100, false});
                     toggleRow("Fade with Age", "fade-with-age", false);
+                    toggleRow("Collision Overlap", "collision-overlap-enabled", true, false,
+                              "Highlights the area where the player hitbox overlaps the object that caused a collision.");
                     break;
 
                 case 5: // Thickness
