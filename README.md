@@ -1,6 +1,6 @@
 # Better Hitbox Trail
 
-This mod adds customizable hitbox trail settings and a mod menu.
+This mod adds customizable hitbox trail settings.
 
 ## Usage
 
@@ -8,27 +8,15 @@ Press H or pause menu button to open the menu.
 
 ## Features
 
-- Hitbox Trail
-- Show on Death
-- Always Show
-- Only Player
-- Only Cube
-- Only Click and Release
-- Square Hitbox
-- Blue Hitbox
-- Circle Hitbox
-- Rotation Hitbox
-- Trail Length
-- Opacity
-- Thickness
-- Color Clicks
-- ...and more
+You can display different types of hitboxes.
 
 All popup settings take effect immediately.
 
-Shows hitboxes for actual sub-tick click timings under CBF/CBS. Can be disabled in Geode settings.
+Shows hitboxes for actual sub-tick click timings under CBF/CBS.
 
 Automatically displays hitbox trails when Show Hitbox is enabled in other mod menus (QOLMod, MegaHack, Eclipse).
+
+See exactly where collisions occur with collision overlap.
 
 ## Notes
 
@@ -37,7 +25,3 @@ Automatically displays hitbox trails when Show Hitbox is enabled in other mod me
 If you also use MegaHack, turn off **Player** under MegaHack's Show Hitboxes sub-settings.
 
 Eclipse and QOLMod both show the player hitbox whenever their Show Hitboxes setting is enabled, and there's no way to turn off just that part.
-
-## Known Issues
-
-- Even if MegaHack's Show Hitboxes is enabled, This mod may automatically disable itself if MegaHack has no hitboxes of its own to display on screen.

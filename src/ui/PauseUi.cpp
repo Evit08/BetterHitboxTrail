@@ -348,21 +348,16 @@ namespace hitboxtrail
                 return row;
             }
 
-            CCMenu *toggleRow(char const *label, char const *key, bool fallback, char const *clears = nullptr, bool geodeSetting = false, char const *info = nullptr)
+            CCMenu *toggleRow(char const *label, char const *key, bool fallback, bool geodeSetting = false, char const *info = nullptr)
             {
                 auto row = newRow();
-                auto toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.6f * kSettingScale, [this, key, clears, geodeSetting](CCMenuItemToggler *t)
+                auto toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.6f * kSettingScale, [this, key, geodeSetting](CCMenuItemToggler *t)
                                                                                {
                     auto on = !t->isToggled();
                     if (geodeSetting)
                         Mod::get()->setSettingValue<bool>(key, on);
                     else
                         Mod::get()->setSavedValue<bool>(key, on);
-                    if (on && clears)
-                    {
-                        Mod::get()->setSavedValue<bool>(clears, false);
-                        rebuildLater();
-                    }
                     applySettings(); });
                 toggler->toggle(geodeSetting ? Mod::get()->getSettingValue<bool>(key) : Mod::get()->getSavedValue<bool>(key, fallback));
                 row->addChild(toggler);
@@ -651,10 +646,9 @@ namespace hitboxtrail
                     toggleRow("Hitbox Trail", "hitbox-trail-enabled", true);
                     toggleRow("Show on Death", "hitbox-trail-on-death", true);
                     toggleRow("Always Show", "always-show-hitbox-trail", false);
-                    toggleRow("Only Player", "only-player-enabled", false, "cube-hitbox-enabled");
-                    toggleRow("Only Cube", "cube-hitbox-enabled", false, "only-player-enabled");
+                    toggleRow("Only Player", "only-player-enabled", false);
                     toggleRow("Only Click and Release", "only-click-release-enabled", false);
-                    toggleRow("Mod Detection", "mod-detection", true, nullptr, false,
+                    toggleRow("Mod Detection", "mod-detection", true, false,
                               "Automatically turns on the hitbox trail when Show Hitboxes is enabled in MegaHack, QOLMod, or Eclipse.");
                     break;
                 }
@@ -670,7 +664,7 @@ namespace hitboxtrail
                         m_layerRows.push_back(row);
                     }
 
-                    toggleRow("Batch Layer Overlap", "batch-layer-overlap", false, nullptr, false,
+                    toggleRow("Batch Layer Overlap", "batch-layer-overlap", false, false,
                               "Draws hitboxes in row order across the whole trail.");
                     break;
                 }
@@ -682,10 +676,10 @@ namespace hitboxtrail
                     toggleRow("Unlimited", "trail-no-limit", false);
                     addNumber({"Opacity", "opacity", 1.0, 100, 5, 0, 100, false});
                     addNumber({"Thickness", "thickness", 1.0, 100, 5, 1, 200, false});
-                    toggleRow("Hitbox Between Frames", "hitbox-between-frames", true, nullptr, false,
+                    toggleRow("Hitbox Between Frames", "hitbox-between-frames", true, false,
                               "When using CBF or CBS, this also records a hitbox position at the exact sub-tick moment a click/release occurs. "
                               "Turn off to only record hitbox positions on regular game ticks, since sub-tick hitboxes aren't actual collision points.");
-                    toggleRow("Collision Overlap", "collision-overlap-enabled", true, nullptr, false,
+                    toggleRow("Collision Overlap", "collision-overlap-enabled", true, false,
                               "Highlights the area where the player hitbox overlaps the object that caused a collision.");
                     break;
 
@@ -723,7 +717,7 @@ namespace hitboxtrail
                 default: // Menu
                     addOpenKey();
                     addChoice("Menu Font", "menu-font", "Ubuntu Mono", {"DejaVu Sans Mono", "Ubuntu Mono", "Hack", "Liberation Mono"});
-                    toggleRow("Hide Pause Menu Button", "hide-pause-menu-button", false, nullptr, true,
+                    toggleRow("Hide Pause Menu Button", "hide-pause-menu-button", false, true,
                               "You can turn this back on in the Geode mod settings.");
                     break;
 #endif

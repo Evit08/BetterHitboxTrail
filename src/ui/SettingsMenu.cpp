@@ -213,13 +213,6 @@ namespace hitboxtrail
                 bool onlyPlayer = trailsettings::loadBool("only-player-enabled");
                 if (ImGui::Checkbox("Only Player", &onlyPlayer)) {
                     mod->setSavedValue<bool>("only-player-enabled", onlyPlayer);
-                    if (onlyPlayer) mod->setSavedValue<bool>("cube-hitbox-enabled", false);
-                    changed = true;
-                }
-                bool cubeHitbox = trailsettings::loadBool("cube-hitbox-enabled");
-                if (ImGui::Checkbox("Only Cube", &cubeHitbox)) {
-                    mod->setSavedValue<bool>("cube-hitbox-enabled", cubeHitbox);
-                    if (cubeHitbox) mod->setSavedValue<bool>("only-player-enabled", false);
                     changed = true;
                 }
                 checkbox("Only Click and Release", "only-click-release-enabled");

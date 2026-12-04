@@ -13,7 +13,6 @@ namespace hitboxtrail::trailsettings
         struct SharedOpts
         {
             bool onlyClickRelease;
-            bool onlyCube;
             bool forceSingle;
         };
 
@@ -21,8 +20,7 @@ namespace hitboxtrail::trailsettings
         {
             auto onlyClickRelease = loadBool("only-click-release-enabled");
             auto onlyPlayer = loadBool("only-player-enabled");
-            auto onlyCube = loadBool("cube-hitbox-enabled");
-            return {onlyClickRelease, onlyCube, onlyPlayer || onlyCube};
+            return {onlyClickRelease, onlyPlayer};
         }
 
         bool betweenVisible()
@@ -86,7 +84,6 @@ namespace hitboxtrail::trailsettings
                 .blueOn = loadBool("blue-hitbox-enabled"),
                 .circleOn = loadBool("circle-hitbox-enabled"),
                 .rotOn = loadBool("rotation-hitbox-enabled"),
-                .onlyCube = shared.onlyCube,
                 .forceSingle = shared.forceSingle,
                 .colorClicks = loadBool("color-clicks"),
                 .colorHeld = loadBool("color-when-held"),

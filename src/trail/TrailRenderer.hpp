@@ -114,7 +114,7 @@ namespace hitboxtrail::trailrenderer
 
             if (settings.forceSingle && (settings.onlyClickRelease || pass != DrawPass::Dots))
             {
-                // Enable Only Player or Only Cube alongside Only Click and Release
+                // Enable Only Player alongside Only Click and Release
                 // displaying the hitbox state only at the moment of the click or release
                 auto window = static_cast<size_t>(kFlashTicks);
                 auto begin = states.size() > window ? states.size() - window : size_t{0};
@@ -208,7 +208,7 @@ namespace hitboxtrail::trailrenderer
             {
             case Layer::Main:
             {
-                if (!settings.squareOn || settings.onlyCube)
+                if (!settings.squareOn)
                     return;
                 auto thickness = settings.masterThick * settings.mainThick[trailsettings::thickIndex(state.mode)][isMini];
                 auto colors = layerColors(state, settings.mainCol, settings.colorClicks, age, settings);
@@ -217,7 +217,7 @@ namespace hitboxtrail::trailrenderer
             }
             case Layer::Blue:
             {
-                if (!settings.blueOn || settings.onlyCube)
+                if (!settings.blueOn)
                     return;
                 auto rect = trailgeometry::insetRect(state.miniRect, trailsettings::blueInsetFor(state.mode));
                 auto thickness = settings.masterThick * settings.blueThick[trailsettings::thickIndex(state.mode)][isMini];
@@ -229,7 +229,7 @@ namespace hitboxtrail::trailrenderer
             }
             case Layer::Circle:
             {
-                if (!settings.circleOn || settings.onlyCube)
+                if (!settings.circleOn)
                     return;
                 auto cr = state.rect;
                 auto ctr = cocos2d::CCPointMake(cr.getMidX(), cr.getMidY());
@@ -242,8 +242,7 @@ namespace hitboxtrail::trailrenderer
             }
             case Layer::Rotation:
             {
-                auto shouldDraw = settings.rotOn || settings.onlyCube;
-                if (!shouldDraw)
+                if (!settings.rotOn)
                     return;
                 auto thickness = settings.masterThick * settings.rotThick[trailsettings::thickIndex(state.mode)][isMini];
                 auto colors = layerColors(state, settings.rotCol, settings.colorClicks, age, settings);

@@ -89,7 +89,7 @@ namespace hitboxtrail::trailsettings
 
     struct RenderSettings
     {
-        bool squareOn, blueOn, circleOn, rotOn, onlyCube, forceSingle;
+        bool squareOn, blueOn, circleOn, rotOn, forceSingle;
         bool colorClicks, colorHeld, fadeWithAge;
         bool blueClicks;
         bool fillOn;
@@ -151,7 +151,6 @@ namespace hitboxtrail::trailsettings
         BoolDefault{"always-show-hitbox-trail", false},
         BoolDefault{"mod-detection", true},
         BoolDefault{"only-player-enabled", false},
-        BoolDefault{"cube-hitbox-enabled", false},
         BoolDefault{"only-click-release-enabled", false},
         BoolDefault{"square-hitbox-enabled", true},
         BoolDefault{"blue-hitbox-enabled", true},
