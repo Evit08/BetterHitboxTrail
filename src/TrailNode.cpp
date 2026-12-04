@@ -146,6 +146,18 @@ namespace hitboxtrail
         m_capture.captureEdge(isPlayer1, player1, player2, settings);
     }
 
+    std::optional<TrailState> TrailNode::latestState(GJBaseGameLayer *layer, PlayerObject *player) const
+    {
+        if (!layer || !player)
+            return std::nullopt;
+        auto const *trail = player == layer->m_player1 ? &m_capture.player1()
+                            : player == layer->m_player2 ? &m_capture.player2()
+                                                         : nullptr;
+        if (!trail || trail->states.empty())
+            return std::nullopt;
+        return trail->states.back();
+    }
+
     // Adapted from thesillydoggo.qolmod
     std::optional<cocos2d::CCRect> TrailNode::visibleRect(GJBaseGameLayer *layer)
     {

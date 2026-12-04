@@ -10,7 +10,7 @@
         "resources/evit.better-hitbox-trail/LiberationMono-Regular.ttf"
     ]
   },
-  "geode": "6.0.0",
+  "geode": "6.1.0",
   "gd": {
     "win": "2.2091",
     "mac": "2.2091",

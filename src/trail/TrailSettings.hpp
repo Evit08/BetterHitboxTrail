@@ -3,7 +3,10 @@
 #include "TrailTypes.hpp"
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <string>
+#include <string_view>
 
 namespace hitboxtrail::trailsettings
 {
@@ -114,6 +117,8 @@ namespace hitboxtrail::trailsettings
         std::optional<RenderSettings> m_renderCache;
     };
 
+    inline constexpr cocos2d::enumKeyCodes kDefaultOpenMenuKey = cocos2d::KEY_H;
+
     cocos2d::enumKeyCodes loadOpenMenuKey();
     void saveOpenMenuKey(cocos2d::enumKeyCodes key);
 
@@ -127,4 +132,62 @@ namespace hitboxtrail::trailsettings
     void resetColors();
     // Resets every setting saved by the in-game menus (toggles, numbers, colors, layer order).
     void resetAll();
+
+    template <typename T>
+    struct SettingDefault
+    {
+        char const *key;
+        T value;
+    };
+
+    using BoolDefault = SettingDefault<bool>;
+    using DoubleDefault = SettingDefault<double>;
+    using IntDefault = SettingDefault<int64_t>;
+    using StringDefault = SettingDefault<std::string_view>;
+
+    inline constexpr std::array kBoolDefaults{
+        BoolDefault{"hitbox-trail-enabled", true},
+        BoolDefault{"hitbox-trail-on-death", true},
+        BoolDefault{"always-show-hitbox-trail", false},
+        BoolDefault{"mod-detection", true},
+        BoolDefault{"only-player-enabled", false},
+        BoolDefault{"cube-hitbox-enabled", false},
+        BoolDefault{"only-click-release-enabled", false},
+        BoolDefault{"square-hitbox-enabled", true},
+        BoolDefault{"blue-hitbox-enabled", true},
+        BoolDefault{"circle-hitbox-enabled", true},
+        BoolDefault{"rotation-hitbox-enabled", true},
+        BoolDefault{"batch-layer-overlap", false},
+        BoolDefault{"trail-no-limit", false},
+        BoolDefault{"color-clicks", true},
+        BoolDefault{"click-release-on-top", true},
+        BoolDefault{"color-when-held", true},
+        BoolDefault{"fade-with-age", false},
+        BoolDefault{"fill-hitbox", false},
+        BoolDefault{"click-dot", false},
+        BoolDefault{"click-dot-circle", true},
+        BoolDefault{"hitbox-between-frames", true},
+        BoolDefault{"blue-hitbox-color-clicks", false},
+        BoolDefault{"collision-overlap-enabled", true},
+    };
+
+    inline constexpr std::array kDoubleDefaults{
+        DoubleDefault{"opacity", 1.0},
+        DoubleDefault{"thickness", 1.0},
+        DoubleDefault{"fill-opacity", 0.25},
+    };
+
+    inline constexpr std::array kIntDefaults{
+        IntDefault{"trail-length", 240},
+    };
+
+    inline constexpr std::array kStringDefaults{
+        StringDefault{"trail-capture-rate", "240"},
+        StringDefault{"menu-font", "Ubuntu Mono"},
+    };
+
+    bool loadBool(char const *key);
+    double loadDouble(char const *key);
+    int64_t loadInt(char const *key);
+    std::string loadString(char const *key);
 }

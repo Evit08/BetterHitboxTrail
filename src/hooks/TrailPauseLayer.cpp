@@ -1,5 +1,6 @@
 #include <Geode/modify/PauseLayer.hpp>
 
+#include "../CollisionOverlay.hpp"
 #include "../ModDetection.hpp"
 #include "../TrailNode.hpp"
 #include "../ui/SettingsMenu.hpp"
@@ -89,8 +90,16 @@ class $modify(TrailPauseLayer, PauseLayer)
     }
     void onEdit(CCObject *sender)
     {
+        s_collisionCarry.reset();
         if (auto layer = GJBaseGameLayer::get())
+        {
             s_carry = getTrail(layer);
+            if (auto overlay = getCollisionOverlay(layer))
+            {
+                overlay->syncWithTrail(layer);
+                s_collisionCarry = overlay->snapshot();
+            }
+        }
         PauseLayer::onEdit(sender);
     }
     void onExit()
@@ -103,15 +112,23 @@ class $modify(TrailPauseLayer, PauseLayer)
         if (auto layer = GJBaseGameLayer::get())
             if (auto trail = getTrail(layer))
                 if (ModDetection::changed())
+                {
                     trail->refreshDrawing(layer);
+                    if (auto overlay = getCollisionOverlay(layer))
+                        overlay->syncWithTrail(layer);
+                }
     }
     void refreshTrail()
     {
         if (auto layer = GJBaseGameLayer::get())
+        {
             if (auto trail = getTrail(layer))
             {
                 ModDetection::refresh();
                 trail->refreshDrawing(layer);
             }
+            if (auto overlay = getCollisionOverlay(layer))
+                overlay->syncWithTrail(layer);
+        }
     }
 };

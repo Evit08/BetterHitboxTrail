@@ -20,6 +20,8 @@ namespace hitboxtrail
         void refreshDrawing(GJBaseGameLayer *layer);
         void invalidateRenderSettings();
         void captureButtonEdge(bool isPlayer1, PlayerObject *player1, PlayerObject *player2);
+        std::optional<TrailState> latestState(GJBaseGameLayer *layer, PlayerObject *player) const;
+        bool hasVisibleTrail() { return isVisible() && m_nBufferCount > 0; }
         void copyFrom(TrailNode *other) { m_capture = other->m_capture; setAttached(true); drawTrail(nullptr); }
 
     private:

@@ -21,28 +21,37 @@ namespace hitboxtrail
 {
     namespace
     {
-        constexpr float kInfoWidth = 26.f;
-        constexpr float kRowWidth = 246.f;
+        constexpr float kSettingScale = 0.85f;
+        constexpr float kInfoWidth = 26.f * kSettingScale;
+        constexpr float kRowWidth = 213.f;
         constexpr float kRowHeight = 24.f;
-        constexpr float kRowSpacing = 27.f;
+        constexpr float kRowSpacing = 22.f;
         constexpr int kVisibleRows = 6;
-        constexpr float kSidebarGap = 2.f;
-        constexpr float kToggleLabelMax = 205.f;
-        constexpr float kNumberLabelMax = 120.f;
-        constexpr float kChoiceLabelMax = 84.f;
-        constexpr float kChoiceValueMax = 96.f;
+        constexpr float kSidebarGap = 1.f;
+        constexpr float kTabButtonScale = 0.9f;
+        constexpr float kToggleLabelMax = 205.f * kSettingScale;
+        constexpr float kNumberLabelMax = 120.f * kSettingScale;
+        constexpr float kChoiceLabelMax = 84.f * kSettingScale;
+        constexpr float kChoiceValueMax = 96.f * kSettingScale;
         constexpr float kResetMargin = 6.f;
         constexpr float kResetScale = 0.54f;
-        constexpr float kSwatchScale = 0.4f;
+        constexpr float kSwatchScale = 0.4f * kSettingScale;
         constexpr float kTabPad = 2.f;
+        constexpr float kTabPadX = 2.f;
         constexpr float kContentPadX = 2.f;
+        constexpr float kRowPadLeft = 2.f;
         constexpr float kPanelGap = 6.f;
-        constexpr float kPopupMargin = 12.f;
+        constexpr float kPopupMargin = 6.f;
+        constexpr float kPanelShiftY = 5.f; // 탭창+설정창을 위로 올리는 양 (값을 키우면 더 올라감)
+        constexpr float kTitleShiftX = 6.f;
+        constexpr float kCloseShift = 4.f;
         constexpr float kTitleSpace = 44.f;
         constexpr float kScrollbarInset = 2.f;
-        constexpr ccColor3B kBackgroundTint{87, 135, 255};
-        constexpr ccColor4B kBackgroundOverlay{52, 45, 255, 18};
-        constexpr GLubyte kPanelOpacity = 90;
+        constexpr ccColor3B kBackgroundTint{80, 131, 255};
+        constexpr ccColor4B kBackgroundOverlay{87, 80, 255, 20};
+        constexpr ccColor3B kPanelTint{27, 27, 27}; // 패널 배경색 (단색 그대로 표시됨, 값을 키우면 더 밝아짐)
+        constexpr float kPanelRadius = 6.f;  // 탭창/설정창 모서리 둥글기 (값을 키우면 더 둥글어짐)
+        constexpr int kPanelCornerSegments = 20; // 모서리 곡선 부드러움 (값이 클수록 매끈함)
 #ifdef GEODE_IS_MOBILE
         constexpr int kPageCount = 6;
 #else
@@ -93,7 +102,7 @@ namespace hitboxtrail
             }
 
             l.sidebarSpacing = buttonH + kSidebarGap;
-            l.tabW = buttonW + 2.f * kTabPad;
+            l.tabW = buttonW * kTabButtonScale + 2.f * kTabPadX;
             l.tabH = static_cast<float>(kPageCount - 1) * l.sidebarSpacing + buttonH + 2.f * kTabPad;
 
             l.contentW = kRowWidth + 2.f * kContentPadX;
@@ -105,7 +114,7 @@ namespace hitboxtrail
             l.popupW = panelsW + 2.f * kPopupMargin;
             l.popupH = tallest + kTitleSpace + kPopupMargin;
 
-            l.rootOffsetY = -l.popupH / 2.f + kPopupMargin + tallest / 2.f;
+            l.rootOffsetY = -l.popupH / 2.f + kPopupMargin + tallest / 2.f + kPanelShiftY;
             auto top = tallest / 2.f;
             l.tabY = top - l.tabH / 2.f;
             l.contentY = top - l.contentH / 2.f;
@@ -117,6 +126,42 @@ namespace hitboxtrail
             l.sidebarFirstY = top - kTabPad - buttonH / 2.f;
             l.firstRowY = l.contentY + l.contentH / 2.f - kRowHeight / 2.f;
             return l;
+        }
+
+        // 중심이 (0,0)인 둥근 사각형을 CCDrawNode로 그린다
+        CCDrawNode *makeRoundedRect(CCSize size, float radius, ccColor4B color)
+        {
+            radius = std::max(0.f, std::min(radius, std::min(size.width, size.height) / 2.f));
+            auto const halfW = size.width / 2.f;
+            auto const halfH = size.height / 2.f;
+
+            // 각 모서리의 (원 중심 x, 원 중심 y, 시작 각도) - 반시계 방향
+            struct Corner
+            {
+                float cx, cy, startDeg;
+            };
+            Corner const corners[4] = {
+                {halfW - radius, halfH - radius, 0.f},    // 오른쪽 위
+                {-halfW + radius, halfH - radius, 90.f},  // 왼쪽 위
+                {-halfW + radius, -halfH + radius, 180.f}, // 왼쪽 아래
+                {halfW - radius, -halfH + radius, 270.f}  // 오른쪽 아래
+            };
+
+            std::vector<CCPoint> points;
+            points.reserve(4 * (kPanelCornerSegments + 1));
+            for (auto const &c : corners)
+            {
+                for (int i = 0; i <= kPanelCornerSegments; ++i)
+                {
+                    auto const angle = CC_DEGREES_TO_RADIANS(c.startDeg + 90.f * static_cast<float>(i) / static_cast<float>(kPanelCornerSegments));
+                    points.push_back(CCPoint{c.cx + radius * std::cos(angle), c.cy + radius * std::sin(angle)});
+                }
+            }
+
+            ccColor4F const fill{color.r / 255.f, color.g / 255.f, color.b / 255.f, color.a / 255.f};
+            auto node = CCDrawNode::create();
+            node->drawPolygon(points.data(), static_cast<unsigned int>(points.size()), fill, 0.f, fill);
+            return node;
         }
 
         void fitWidth(CCNode *node, float baseScale, float maxWidth)
@@ -199,6 +244,7 @@ namespace hitboxtrail
                 if (!Popup::init(m_layout.popupW, m_layout.popupH))
                     return false;
                 setTitle("Better Hitbox Trail");
+                m_closeBtn->setPosition(m_closeBtn->getPosition() + CCPoint{kCloseShift, -kCloseShift});
 
                 auto bgSize = m_bgSprite->getContentSize();
                 auto anchor = m_bgSprite->getAnchorPoint();
@@ -219,6 +265,7 @@ namespace hitboxtrail
                 m_root->addChild(m_pageRoot);
 
                 addTitleResetButton();
+                m_title->setPositionX(m_title->getPositionX() - kTitleShiftX);
 
                 populate();
                 return true;
@@ -242,11 +289,7 @@ namespace hitboxtrail
 
             void addPanel(CCNode *parent, CCPoint center, CCSize size)
             {
-                using Background = std::remove_pointer_t<decltype(m_bgSprite)>;
-                auto panel = Background::create("GJ_square01.png");
-                panel->setContentSize(size);
-                panel->setColor(ccBLACK);
-                panel->setOpacity(kPanelOpacity);
+                auto panel = makeRoundedRect(size, kPanelRadius, ccc4(kPanelTint.r, kPanelTint.g, kPanelTint.b, 255));
                 panel->setPosition(center);
                 parent->addChild(panel, -1);
             }
@@ -267,6 +310,7 @@ namespace hitboxtrail
                 for (int i = 0; i < kPageCount; ++i)
                 {
                     auto sprite = makeSidebarSprite(kPageNames[i], i == m_page);
+                    sprite->setScale(kTabButtonScale);
                     auto button = CCMenuItemExt::createSpriteExtra(sprite, [this, i](CCMenuItemSpriteExtra *)
                                                                    { selectPage(i); });
                     button->setPosition({m_layout.tabX, m_layout.sidebarFirstY - static_cast<float>(i) * m_layout.sidebarSpacing});
@@ -293,12 +337,12 @@ namespace hitboxtrail
             {
                 auto row = CCMenu::create();
                 row->ignoreAnchorPointForPosition(false);
-                row->setContentSize({kRowWidth, kRowHeight});
+                row->setContentSize({kRowWidth - kRowPadLeft, kRowHeight});
                 row->setLayout(RowLayout::create()
                                    ->setAxisAlignment(AxisAlignment::Start)
                                    ->setAutoScale(false)
                                    ->setGap(8.f));
-                row->setPosition({m_rowX, m_rowY - static_cast<float>(m_rowIndex) * kRowSpacing});
+                row->setPosition({m_rowX + kRowPadLeft / 2.f, m_rowY - static_cast<float>(m_rowIndex) * kRowSpacing});
                 ++m_rowIndex;
                 m_rowParent->addChild(row);
                 return row;
@@ -307,7 +351,7 @@ namespace hitboxtrail
             CCMenu *toggleRow(char const *label, char const *key, bool fallback, char const *clears = nullptr, bool geodeSetting = false, char const *info = nullptr)
             {
                 auto row = newRow();
-                auto toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.6f, [this, key, clears, geodeSetting](CCMenuItemToggler *t)
+                auto toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.6f * kSettingScale, [this, key, clears, geodeSetting](CCMenuItemToggler *t)
                                                                                {
                     auto on = !t->isToggled();
                     if (geodeSetting)
@@ -323,10 +367,10 @@ namespace hitboxtrail
                 toggler->toggle(geodeSetting ? Mod::get()->getSettingValue<bool>(key) : Mod::get()->getSavedValue<bool>(key, fallback));
                 row->addChild(toggler);
                 auto text = CCLabelBMFont::create(label, "bigFont.fnt");
-                fitWidth(text, 0.5f, info ? kToggleLabelMax - kInfoWidth : kToggleLabelMax);
+                fitWidth(text, 0.5f * kSettingScale, info ? kToggleLabelMax - kInfoWidth : kToggleLabelMax);
                 row->addChild(text);
                 if (info)
-                    row->addChild(CCMenuItemExt::createSpriteExtraWithFrameName("GJ_infoIcon_001.png", 0.5f, [label, info](CCMenuItemSpriteExtra *)
+                    row->addChild(CCMenuItemExt::createSpriteExtraWithFrameName("GJ_infoIcon_001.png", 0.5f * kSettingScale, [label, info](CCMenuItemSpriteExtra *)
                                                                                 { FLAlertLayer::create(label, info, "OK")->show(); }));
                 return row;
             }
@@ -335,12 +379,12 @@ namespace hitboxtrail
             {
                 auto row = newRow();
                 auto text = CCLabelBMFont::create(fmt::format("{}:", label).c_str(), "bigFont.fnt");
-                fitWidth(text, 0.5f, kChoiceLabelMax);
+                fitWidth(text, 0.5f * kSettingScale, kChoiceLabelMax);
 
                 auto longest = std::max_element(options.begin(), options.end(), [](auto const &a, auto const &b)
                                                 { return a.size() < b.size(); });
                 auto value = CCLabelBMFont::create(longest->c_str(), "bigFont.fnt");
-                fitWidth(value, 0.5f, kChoiceValueMax);
+                fitWidth(value, 0.5f * kSettingScale, kChoiceValueMax);
 
                 auto indexOf = [options, key, fallback]
                 {
@@ -360,11 +404,11 @@ namespace hitboxtrail
                     applySettings();
                 };
 
-                row->addChild(CCMenuItemExt::createSpriteExtraWithFrameName("edit_leftBtn_001.png", 0.6f, [step](CCMenuItemSpriteExtra *)
+                row->addChild(CCMenuItemExt::createSpriteExtraWithFrameName("edit_leftBtn_001.png", 0.6f * kSettingScale, [step](CCMenuItemSpriteExtra *)
                                                                             { step(-1); }));
                 row->addChild(text);
                 row->addChild(value);
-                row->addChild(CCMenuItemExt::createSpriteExtraWithFrameName("edit_rightBtn_001.png", 0.6f, [step](CCMenuItemSpriteExtra *)
+                row->addChild(CCMenuItemExt::createSpriteExtraWithFrameName("edit_rightBtn_001.png", 0.6f * kSettingScale, [step](CCMenuItemSpriteExtra *)
                                                                             { step(1); }));
             }
 
@@ -373,11 +417,11 @@ namespace hitboxtrail
             {
                 auto row = newRow();
                 auto text = CCLabelBMFont::create("Open Menu:", "bigFont.fnt");
-                text->setScale(0.5f);
+                text->setScale(0.5f * kSettingScale);
                 row->addChild(text);
 
                 auto sprite = ButtonSprite::create(keyName(trailsettings::loadOpenMenuKey()).c_str());
-                sprite->setScale(0.6f);
+                sprite->setScale(0.6f * kSettingScale);
                 Ref<ButtonSprite> shown = sprite;
                 row->addChild(CCMenuItemExt::createSpriteExtra(sprite, [shown](CCMenuItemSpriteExtra *)
                                                                {
@@ -395,7 +439,7 @@ namespace hitboxtrail
                 auto row = newRow();
                 auto add = [this, row](char const *label, bool circle)
                 {
-                    auto toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.6f, [this, circle](CCMenuItemToggler *)
+                    auto toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.6f * kSettingScale, [this, circle](CCMenuItemToggler *)
                                                                                    {
                         Mod::get()->setSavedValue<bool>("click-dot-circle", circle);
                         applySettings();
@@ -403,7 +447,7 @@ namespace hitboxtrail
                     toggler->toggle(Mod::get()->getSavedValue<bool>("click-dot-circle", true) == circle);
                     row->addChild(toggler);
                     auto text = CCLabelBMFont::create(label, "bigFont.fnt");
-                    text->setScale(0.5f);
+                    text->setScale(0.5f * kSettingScale);
                     row->addChild(text);
                 };
                 add("Circle", true);
@@ -485,10 +529,10 @@ namespace hitboxtrail
             {
                 auto row = newRow();
                 auto text = CCLabelBMFont::create(fmt::format("{}:", s.label).c_str(), "bigFont.fnt");
-                fitWidth(text, 0.5f, kNumberLabelMax);
+                fitWidth(text, 0.5f * kSettingScale, kNumberLabelMax);
 
                 auto input = TextInput::create(70.f, "", "bigFont.fnt");
-                input->setScale(0.8f);
+                input->setScale(0.8f * kSettingScale);
                 input->setLayoutOptions(AxisLayoutOptions::create()->setPrevGap(2.f));
                 input->setCommonFilter(CommonFilter::Uint);
                 input->setMaxCharCount(static_cast<int>(std::to_string(static_cast<int>(s.hi)).size()));
@@ -527,7 +571,7 @@ namespace hitboxtrail
                         store(value.unwrap()); });
                 show();
 
-                row->addChild(CCMenuItemExt::createSpriteExtraWithFrameName("edit_leftBtn_001.png", 0.6f, [change, s](CCMenuItemSpriteExtra *)
+                row->addChild(CCMenuItemExt::createSpriteExtraWithFrameName("edit_leftBtn_001.png", 0.6f * kSettingScale, [change, s](CCMenuItemSpriteExtra *)
                                                                             { change(-s.step); }));
                 row->addChild(text);
                 row->addChild(input);
@@ -540,7 +584,7 @@ namespace hitboxtrail
                     percent->setPosition({input->getContentSize().width - 4.f, 3.f});
                     input->addChild(percent);
                 }
-                row->addChild(CCMenuItemExt::createSpriteExtraWithFrameName("edit_rightBtn_001.png", 0.6f, [change, s](CCMenuItemSpriteExtra *)
+                row->addChild(CCMenuItemExt::createSpriteExtraWithFrameName("edit_rightBtn_001.png", 0.6f * kSettingScale, [change, s](CCMenuItemSpriteExtra *)
                                                                             { change(s.step); }));
             }
 
@@ -570,7 +614,7 @@ namespace hitboxtrail
 
             ScrollLayer *beginScroll(int rows)
             {
-                auto height = static_cast<float>(rows) * kRowSpacing + 8.f;
+                auto height = static_cast<float>(rows) * kRowSpacing + 4.f;
                 auto scroll = ScrollLayer::create(CCSize{m_layout.contentW, m_layout.contentH}, true, true);
                 scroll->ignoreAnchorPointForPosition(false);
                 scroll->setAnchorPoint({0.f, 0.f});
@@ -579,7 +623,7 @@ namespace hitboxtrail
                 m_pageRoot->addChild(scroll);
                 m_rowParent = scroll->m_contentLayer;
                 m_rowX = m_layout.contentW / 2.f;
-                m_rowY = height - 4.f - kRowHeight / 2.f;
+                m_rowY = height - kRowHeight / 2.f;
                 return scroll;
             }
 
@@ -604,16 +648,14 @@ namespace hitboxtrail
                 {
                 case 0: // General
                 {
-                    auto scroll = beginScroll(7);
                     toggleRow("Hitbox Trail", "hitbox-trail-enabled", true);
                     toggleRow("Show on Death", "hitbox-trail-on-death", true);
                     toggleRow("Always Show", "always-show-hitbox-trail", false);
-                    toggleRow("Mod Detection", "mod-detection", true, nullptr, false,
-                              "Automatically turns on the hitbox trail when Show Hitboxes is enabled in MegaHack, QOLMod, or Eclipse.");
                     toggleRow("Only Player", "only-player-enabled", false, "cube-hitbox-enabled");
                     toggleRow("Only Cube", "cube-hitbox-enabled", false, "only-player-enabled");
                     toggleRow("Only Click and Release", "only-click-release-enabled", false);
-                    endScroll(scroll);
+                    toggleRow("Mod Detection", "mod-detection", true, nullptr, false,
+                              "Automatically turns on the hitbox trail when Show Hitboxes is enabled in MegaHack, QOLMod, or Eclipse.");
                     break;
                 }
 
@@ -643,6 +685,8 @@ namespace hitboxtrail
                     toggleRow("Hitbox Between Frames", "hitbox-between-frames", true, nullptr, false,
                               "When using CBF or CBS, this also records a hitbox position at the exact sub-tick moment a click/release occurs. "
                               "Turn off to only record hitbox positions on regular game ticks, since sub-tick hitboxes aren't actual collision points.");
+                    toggleRow("Collision Overlap", "collision-overlap-enabled", true, nullptr, false,
+                              "Highlights the area where the player hitbox overlaps the object that caused a collision.");
                     break;
 
                 case 3: // Clicks

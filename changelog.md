@@ -8,6 +8,8 @@
 
 - New feature Click Dot
 
+- New feature Collision Overlap
+
 ## v1.0.2
 
 - Moved Color Settings to the settings popup.

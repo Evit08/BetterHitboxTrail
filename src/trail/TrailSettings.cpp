@@ -19,19 +19,17 @@ namespace hitboxtrail::trailsettings
 
         SharedOpts loadShared()
         {
-            auto mod = Mod::get();
-            auto onlyClickRelease = mod->getSavedValue<bool>("only-click-release-enabled", false);
-            auto onlyPlayer = mod->getSavedValue<bool>("only-player-enabled", false);
-            auto onlyCube = mod->getSavedValue<bool>("cube-hitbox-enabled", false);
+            auto onlyClickRelease = loadBool("only-click-release-enabled");
+            auto onlyPlayer = loadBool("only-player-enabled");
+            auto onlyCube = loadBool("cube-hitbox-enabled");
             return {onlyClickRelease, onlyCube, onlyPlayer || onlyCube};
         }
 
         bool betweenVisible()
         {
-            auto mod = Mod::get();
-            return mod->getSavedValue<bool>("hitbox-between-frames", true) &&
-                   (mod->getSavedValue<bool>("color-clicks", true) ||
-                    mod->getSavedValue<bool>("only-click-release-enabled", false));
+            return loadBool("hitbox-between-frames") &&
+                   (loadBool("color-clicks") ||
+                    loadBool("only-click-release-enabled"));
         }
 
         cocos2d::ccColor4F toColor4F(cocos2d::ccColor3B color)
@@ -63,49 +61,47 @@ namespace hitboxtrail::trailsettings
 
         CaptureSettings makeCapture()
         {
-            auto mod = Mod::get();
             auto shared = loadShared();
             CaptureSettings s{};
-            s.trailEnabled = mod->getSavedValue<bool>("hitbox-trail-enabled", true);
+            s.trailEnabled = loadBool("hitbox-trail-enabled");
             s.onlyClickRelease = shared.onlyClickRelease;
             s.forceSingle = shared.forceSingle;
-            s.showBetweenFrames = mod->getSavedValue<bool>("hitbox-between-frames", true);
-            s.alwaysShow = mod->getSavedValue<bool>("always-show-hitbox-trail", false);
-            s.modDetection = mod->getSavedValue<bool>("mod-detection", true);
-            s.showOnDeath = mod->getSavedValue<bool>("hitbox-trail-on-death", true);
-            s.noLimit = mod->getSavedValue<bool>("trail-no-limit", false);
+            s.showBetweenFrames = loadBool("hitbox-between-frames");
+            s.alwaysShow = loadBool("always-show-hitbox-trail");
+            s.modDetection = loadBool("mod-detection");
+            s.showOnDeath = loadBool("hitbox-trail-on-death");
+            s.noLimit = loadBool("trail-no-limit");
             s.length = s.noLimit
                            ? std::numeric_limits<size_t>::max()
-                           : static_cast<size_t>(mod->getSavedValue<int64_t>("trail-length", 240));
-            s.captureRate = utils::numFromString<double>(mod->getSavedValue<std::string>("trail-capture-rate", "240")).unwrapOr(240.0);
+                           : static_cast<size_t>(loadInt("trail-length"));
+            s.captureRate = utils::numFromString<double>(loadString("trail-capture-rate")).unwrapOr(240.0);
             return s;
         }
 
         RenderSettings makeRender()
         {
-            auto mod = Mod::get();
             auto shared = loadShared();
             RenderSettings s{
-                .squareOn = mod->getSavedValue<bool>("square-hitbox-enabled", true),
-                .blueOn = mod->getSavedValue<bool>("blue-hitbox-enabled", true),
-                .circleOn = mod->getSavedValue<bool>("circle-hitbox-enabled", true),
-                .rotOn = mod->getSavedValue<bool>("rotation-hitbox-enabled", true),
+                .squareOn = loadBool("square-hitbox-enabled"),
+                .blueOn = loadBool("blue-hitbox-enabled"),
+                .circleOn = loadBool("circle-hitbox-enabled"),
+                .rotOn = loadBool("rotation-hitbox-enabled"),
                 .onlyCube = shared.onlyCube,
                 .forceSingle = shared.forceSingle,
-                .colorClicks = mod->getSavedValue<bool>("color-clicks", true),
-                .colorHeld = mod->getSavedValue<bool>("color-when-held", true),
-                .fadeWithAge = mod->getSavedValue<bool>("fade-with-age", false),
-                .blueClicks = mod->getSavedValue<bool>("blue-hitbox-color-clicks", false),
-                .fillOn = mod->getSavedValue<bool>("fill-hitbox", false),
-                .clickDot = mod->getSavedValue<bool>("click-dot", false),
-                .dotCircle = mod->getSavedValue<bool>("click-dot-circle", true),
-                .batchLayers = mod->getSavedValue<bool>("batch-layer-overlap", false),
+                .colorClicks = loadBool("color-clicks"),
+                .colorHeld = loadBool("color-when-held"),
+                .fadeWithAge = loadBool("fade-with-age"),
+                .blueClicks = loadBool("blue-hitbox-color-clicks"),
+                .fillOn = loadBool("fill-hitbox"),
+                .clickDot = loadBool("click-dot"),
+                .dotCircle = loadBool("click-dot-circle"),
+                .batchLayers = loadBool("batch-layer-overlap"),
                 .onlyClickRelease = shared.onlyClickRelease,
                 .showBetweenFrames = betweenVisible(),
-                .clickOnTop = mod->getSavedValue<bool>("click-release-on-top", false),
-                .opacity = std::clamp(static_cast<float>(mod->getSavedValue<double>("opacity", 1.0)), 0.f, 1.f),
-                .masterThick = std::clamp(static_cast<float>(mod->getSavedValue<double>("thickness", 1.0)), 0.01f, 2.f),
-                .fillAlpha = static_cast<float>(mod->getSavedValue<double>("fill-opacity", 0.25)),
+                .clickOnTop = loadBool("click-release-on-top"),
+                .opacity = std::clamp(static_cast<float>(loadDouble("opacity")), 0.f, 1.f),
+                .masterThick = std::clamp(static_cast<float>(loadDouble("thickness")), 0.01f, 2.f),
+                .fillAlpha = static_cast<float>(loadDouble("fill-opacity")),
                 .mainCol = toColor4F(loadColor("square-hitbox-color")),
                 .blueCol = toColor4F(loadColor("blue-hitbox-color")),
                 .circleCol = toColor4F(loadColor("circle-hitbox-color")),
@@ -258,57 +254,62 @@ namespace hitboxtrail::trailsettings
             saveColor(key, defaultColor(key));
     }
 
+    namespace
+    {
+        template <typename T, size_t N>
+        T findDefault(std::array<SettingDefault<T>, N> const &table, char const *key)
+        {
+            for (auto const &entry : table)
+                if (std::string_view(entry.key) == key)
+                    return entry.value;
+            log::warn("No default registered for setting '{}'", key);
+            return T{};
+        }
+    }
+
+    bool loadBool(char const *key)
+    {
+        return Mod::get()->getSavedValue<bool>(key, findDefault(kBoolDefaults, key));
+    }
+
+    double loadDouble(char const *key)
+    {
+        for (auto const &entry : kThicknessEntries)
+            if (std::string_view(entry.key) == key)
+                return Mod::get()->getSavedValue<double>(key, entry.fallback);
+        return Mod::get()->getSavedValue<double>(key, findDefault(kDoubleDefaults, key));
+    }
+
+    int64_t loadInt(char const *key)
+    {
+        return Mod::get()->getSavedValue<int64_t>(key, findDefault(kIntDefaults, key));
+    }
+
+    std::string loadString(char const *key)
+    {
+        return Mod::get()->getSavedValue<std::string>(key, std::string(findDefault(kStringDefaults, key)));
+    }
+
     // Puts every value saved by the in-game menus back to its default.
-    // The defaults here must match the fallbacks used when the values are read.
     void resetAll()
     {
         auto mod = Mod::get();
 
-        struct BoolDefault
-        {
-            char const *key;
-            bool value;
-        };
-        static constexpr BoolDefault kBools[] = {
-            {"hitbox-trail-enabled", true},
-            {"hitbox-trail-on-death", true},
-            {"always-show-hitbox-trail", false},
-            {"mod-detection", true},
-            {"only-player-enabled", false},
-            {"cube-hitbox-enabled", false},
-            {"only-click-release-enabled", false},
-            {"square-hitbox-enabled", true},
-            {"blue-hitbox-enabled", true},
-            {"circle-hitbox-enabled", true},
-            {"rotation-hitbox-enabled", true},
-            {"batch-layer-overlap", false},
-            {"trail-no-limit", false},
-            {"color-clicks", true},
-            {"click-release-on-top", false},
-            {"color-when-held", true},
-            {"fade-with-age", false},
-            {"fill-hitbox", false},
-            {"click-dot", false},
-            {"click-dot-circle", true},
-            {"hitbox-between-frames", true},
-            {"blue-hitbox-color-clicks", false},
-        };
-        for (auto const &entry : kBools)
+        for (auto const &entry : kBoolDefaults)
             mod->setSavedValue<bool>(entry.key, entry.value);
-
-        mod->setSavedValue<int64_t>("trail-length", 240);
-        mod->setSavedValue<double>("opacity", 1.0);
-        mod->setSavedValue<double>("thickness", 1.0);
-        mod->setSavedValue<double>("fill-opacity", 0.25);
-        mod->setSavedValue<std::string>("trail-capture-rate", "240");
-        mod->setSavedValue<std::string>("menu-font", "Ubuntu Mono");
+        for (auto const &entry : kIntDefaults)
+            mod->setSavedValue<int64_t>(entry.key, entry.value);
+        for (auto const &entry : kDoubleDefaults)
+            mod->setSavedValue<double>(entry.key, entry.value);
+        for (auto const &entry : kStringDefaults)
+            mod->setSavedValue<std::string>(entry.key, std::string(entry.value));
         for (auto const &entry : kThicknessEntries)
             mod->setSavedValue<double>(entry.key, entry.fallback);
 #ifndef GEODE_IS_MOBILE
         mod->setSettingValue<bool>("hide-pause-menu-button", false);
 #endif
 
-        saveOpenMenuKey(cocos2d::KEY_H);
+        saveOpenMenuKey(kDefaultOpenMenuKey);
         saveLayerOrder(kDefaultLayerOrder);
         resetColors();
     }
@@ -316,7 +317,7 @@ namespace hitboxtrail::trailsettings
     cocos2d::enumKeyCodes loadOpenMenuKey()
     {
         return static_cast<cocos2d::enumKeyCodes>(
-            Mod::get()->getSavedValue<int64_t>("open-menu-key", static_cast<int64_t>(cocos2d::KEY_H)));
+            Mod::get()->getSavedValue<int64_t>("open-menu-key", static_cast<int64_t>(kDefaultOpenMenuKey)));
     }
 
     void saveOpenMenuKey(cocos2d::enumKeyCodes key)

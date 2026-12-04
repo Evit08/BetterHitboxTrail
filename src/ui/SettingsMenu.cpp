@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 
+#include "../CollisionOverlay.hpp"
 #include "../TrailNode.hpp"
 #include "../trail/TrailSettings.hpp"
 
@@ -20,11 +21,15 @@ namespace hitboxtrail
     void applySettings()
     {
         if (auto layer = GJBaseGameLayer::get())
+        {
             if (auto trail = getTrail(layer))
             {
                 trail->invalidateRenderSettings();
                 trail->refreshDrawing(layer);
             }
+            if (auto overlay = getCollisionOverlay(layer))
+                overlay->refreshSettings();
+        }
     }
 
 #ifndef GEODE_IS_MOBILE
@@ -72,7 +77,7 @@ namespace hitboxtrail
 
         ImFont *selectedMenuFont()
         {
-            auto name = Mod::get()->getSavedValue<std::string>("menu-font", "Ubuntu Mono");
+            auto name = trailsettings::loadString("menu-font");
             for (auto const &entry : s_menuFonts)
                 if (entry.font && name == entry.name)
                     return entry.font;
@@ -93,9 +98,9 @@ namespace hitboxtrail
     }
 #endif
 
+#ifndef GEODE_IS_MOBILE
     void registerSettingsMenu()
     {
-#ifndef GEODE_IS_MOBILE
         ImGuiCocos::get().setup([] { loadMenuFonts(); }).draw([]
                                             {
                 static bool s_wasOpen = false;
@@ -119,6 +124,8 @@ namespace hitboxtrail
                 static float s_width = kBaseWidth;  // window width in the previous frame
                 // Reset sets this so the window goes back to its default size on the next frame.
                 static bool s_resetSize = false;
+                if (s_resetSize)
+                    s_width = kBaseWidth;
 
                 float wanted = std::clamp(s_width / kBaseWidth, 0.75f, 2.5f);
                 float fontSize = std::round(kBaseFontSize * wanted);
@@ -178,8 +185,8 @@ namespace hitboxtrail
                 }
 
                 ImGui::PushItemWidth(110.f * scale);
-                auto checkbox = [&](char const* label, char const* key, bool def) {
-                    bool value = mod->getSavedValue<bool>(key, def);
+                auto checkbox = [&](char const* label, char const* key) {
+                    bool value = trailsettings::loadBool(key);
                     if (ImGui::Checkbox(label, &value)) {
                         mod->setSavedValue<bool>(key, value);
                         changed = true;
@@ -198,32 +205,29 @@ namespace hitboxtrail
                     }
                 };
 
-                checkbox("Hitbox Trail", "hitbox-trail-enabled", true);
-                checkbox("Show on Death", "hitbox-trail-on-death", true);
-                checkbox("Always Show", "always-show-hitbox-trail", false);
+                checkbox("Hitbox Trail", "hitbox-trail-enabled");
+                checkbox("Show on Death", "hitbox-trail-on-death");
+                checkbox("Always Show", "always-show-hitbox-trail");
                 ImGui::Separator();
 
-                bool onlyPlayer = mod->getSavedValue<bool>("only-player-enabled", false);
+                bool onlyPlayer = trailsettings::loadBool("only-player-enabled");
                 if (ImGui::Checkbox("Only Player", &onlyPlayer)) {
                     mod->setSavedValue<bool>("only-player-enabled", onlyPlayer);
                     if (onlyPlayer) mod->setSavedValue<bool>("cube-hitbox-enabled", false);
                     changed = true;
                 }
-                bool cubeHitbox = mod->getSavedValue<bool>("cube-hitbox-enabled", false);
+                bool cubeHitbox = trailsettings::loadBool("cube-hitbox-enabled");
                 if (ImGui::Checkbox("Only Cube", &cubeHitbox)) {
                     mod->setSavedValue<bool>("cube-hitbox-enabled", cubeHitbox);
                     if (cubeHitbox) mod->setSavedValue<bool>("only-player-enabled", false);
                     changed = true;
                 }
-                checkbox("Only Click and Release", "only-click-release-enabled", false);
+                checkbox("Only Click and Release", "only-click-release-enabled");
                 ImGui::Separator();
 
                 // The rows are listed in layer order: the top row is drawn on top of the others.
-                // Dragging a row moves the whole row (toggle included) up or down in the list.
                 auto order = trailsettings::loadLayerOrder();
                 constexpr int kLast = static_cast<int>(kHitboxLayerCount) - 1;
-                int moveFrom = -1;
-                int moveTo = -1;
                 auto enabledKeyOf = [](HitboxLayer layer) -> char const* {
                     switch (layer) {
                     case HitboxLayer::Main: return "square-hitbox-enabled";
@@ -242,55 +246,25 @@ namespace hitboxtrail
                     }
                     return "";
                 };
-                // A plain click toggles the hitbox; pressing and dragging the row reorders it.
-                static bool s_rowDragged = false;
-                auto rowStartY = ImGui::GetCursorScreenPos().y;
-                auto rowStep = ImGui::GetFrameHeightWithSpacing();
                 for (int pos = kLast; pos >= 0; --pos) {
                     auto label = trailsettings::layerLabel(order[pos]);
                     auto enabledKey = enabledKeyOf(order[pos]);
                     ImGui::PushID(enabledKey);
-                    bool value = mod->getSavedValue<bool>(enabledKey, true);
+                    bool value = trailsettings::loadBool(enabledKey);
                     bool pressed = ImGui::Checkbox(label, &value);
-                    bool active = ImGui::IsItemActive();
                     ImGui::SameLine();
                     colorEdit("##color", colorKeyOf(order[pos]));
-                    if (active && ImGui::IsMouseDragging(0, 5.f))
-                        s_rowDragged = true;
-                    if (active && s_rowDragged) {
-                        // The row follows the mouse: find which list slot the cursor is in.
-                        auto slot = static_cast<int>(std::floor((ImGui::GetMousePos().y - rowStartY) / rowStep));
-                        slot = std::clamp(slot, 0, kLast);
-                        int target = kLast - slot; // top slot = top layer
-                        if (target != pos) {
-                            moveFrom = pos;
-                            moveTo = target;
-                        }
-                    }
-                    // Releasing after a drag must not flip the checkbox.
-                    if (pressed && !s_rowDragged) {
+                    if (pressed) {
                         mod->setSavedValue<bool>(enabledKey, value);
                         changed = true;
                     }
                     ImGui::PopID();
                 }
-                if (!ImGui::IsMouseDown(0)) s_rowDragged = false;
-                if (moveFrom >= 0) {
-                    auto moved = order[moveFrom];
-                    if (moveTo > moveFrom)
-                        for (int i = moveFrom; i < moveTo; ++i) order[i] = order[i + 1];
-                    else
-                        for (int i = moveFrom; i > moveTo; --i) order[i] = order[i - 1];
-                    order[moveTo] = moved;
-                    trailsettings::saveLayerOrder(order);
-                    changed = true;
-                }
-                ImGui::TextDisabled("Drag to change which hitbox is on top");
-                checkbox("Batch Layer Overlap", "batch-layer-overlap", false);
+                checkbox("Batch Layer Overlap", "batch-layer-overlap");
                 ImGui::Separator();
 
-                bool noLimit = mod->getSavedValue<bool>("trail-no-limit", false);
-                auto length = static_cast<int>(mod->getSavedValue<int64_t>("trail-length", 240));
+                bool noLimit = trailsettings::loadBool("trail-no-limit");
+                auto length = static_cast<int>(trailsettings::loadInt("trail-length"));
                 ImGui::BeginDisabled(noLimit);
                 if (ImGui::InputInt("Length", &length, 1, 10)) {
                     mod->setSavedValue<int64_t>("trail-length", static_cast<int64_t>(std::clamp(length, 1, 1024)));
@@ -298,13 +272,13 @@ namespace hitboxtrail
                 }
                 ImGui::EndDisabled();
                 ImGui::SameLine();
-                checkbox("Unlimited", "trail-no-limit", false);
-                auto opacity = static_cast<float>(mod->getSavedValue<double>("opacity", 1.0)) * 100.f;
+                checkbox("Unlimited", "trail-no-limit");
+                auto opacity = static_cast<float>(trailsettings::loadDouble("opacity")) * 100.f;
                 if (ImGui::InputFloat("Opacity", &opacity, 1.f, 10.f, "%.0f%%")) {
                     mod->setSavedValue<double>("opacity", static_cast<double>(std::clamp(opacity, 0.f, 100.f)) / 100.0);
                     changed = true;
                 }
-                auto thickness = static_cast<float>(mod->getSavedValue<double>("thickness", 1.0)) * 100.f;
+                auto thickness = static_cast<float>(trailsettings::loadDouble("thickness")) * 100.f;
                 if (ImGui::InputFloat("Thickness", &thickness, 1.f, 10.f, "%.0f%%")) {
                     mod->setSavedValue<double>("thickness", static_cast<double>(std::clamp(thickness, 1.f, 200.f)) / 100.0);
                     changed = true;
@@ -313,22 +287,22 @@ namespace hitboxtrail
                 ImGui::TextDisabled("min1%%/max200%%");
                 ImGui::Separator();
 
-                checkbox("Color Clicks", "color-clicks", true);
+                checkbox("Color Clicks", "color-clicks");
                 ImGui::SameLine();
                 colorEdit("##click", "click-color");
                 ImGui::SameLine();
                 colorEdit("##release", "release-color");
                 ImGui::SameLine();
-                checkbox("Draw on Top", "click-release-on-top", false);
-                checkbox("Color when Held", "color-when-held", true);
+                checkbox("Draw on Top", "click-release-on-top");
+                checkbox("Color when Held", "color-when-held");
                 ImGui::SameLine();
                 colorEdit("##hold", "hold-color");
-                checkbox("Click Dot", "click-dot", false);
+                checkbox("Click Dot", "click-dot");
                 ImGui::SameLine();
                 colorEdit("##dot", "click-dot-color");
                 ImGui::SameLine(0.f, 30.f * scale);
-                ImGui::BeginDisabled(!mod->getSavedValue<bool>("click-dot", false));
-                bool dotCircle = mod->getSavedValue<bool>("click-dot-circle", true);
+                ImGui::BeginDisabled(!trailsettings::loadBool("click-dot"));
+                bool dotCircle = trailsettings::loadBool("click-dot-circle");
                 bool dotRect = !dotCircle;
                 if (ImGui::Checkbox("Circle", &dotCircle)) {
                     mod->setSavedValue<bool>("click-dot-circle", true);
@@ -342,19 +316,19 @@ namespace hitboxtrail
                 ImGui::EndDisabled();
                 ImGui::Separator();
 
-                checkbox("Fill Hitbox", "fill-hitbox", false);
+                checkbox("Fill Hitbox", "fill-hitbox");
                 ImGui::SameLine();
-                auto fillOpacity = static_cast<float>(mod->getSavedValue<double>("fill-opacity", 0.25)) * 100.f;
+                auto fillOpacity = static_cast<float>(trailsettings::loadDouble("fill-opacity")) * 100.f;
                 if (ImGui::InputFloat("Opacity##fill", &fillOpacity, 1.f, 10.f, "%.0f%%")) {
                     mod->setSavedValue<double>("fill-opacity", static_cast<double>(std::clamp(fillOpacity, 0.f, 100.f)) / 100.0);
                     changed = true;
                 }
-                checkbox("Fade with Age", "fade-with-age", false);
+                checkbox("Fade with Age", "fade-with-age");
                 if (changed) applySettings();
                 ImGui::PopItemWidth();
                 ImGui::End(); });
-#endif
     }
+#endif
 }
 
 #ifndef GEODE_IS_MOBILE

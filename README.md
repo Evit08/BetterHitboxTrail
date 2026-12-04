@@ -4,7 +4,7 @@ This mod adds customizable hitbox trail settings and a mod menu.
 
 ## Usage
 
-Press H or press pause menu button to open the menu.
+Press H or pause menu button to open the menu.
 
 ## Features
 
