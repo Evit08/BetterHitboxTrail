@@ -133,10 +133,21 @@ namespace hitboxtrail
             auto direction = object->m_slopeDirection;
             auto solidAbove = direction == 1 || direction == 3 || direction == 5 || direction == 6;
             auto flatY = solidAbove ? rect.getMaxY() : rect.getMinY();
-            auto edgeY = [object, solidAbove, flatY](float x)
+            auto edgeY = [&](float x)
             {
+#ifdef GEODE_IS_IOS
+                // The iOS bindings do not expose slopeYPos. Reconstruct the diagonal
+                // from the collision rectangle, including the engine's hazard offset.
+                auto rise = (static_cast<double>(x) - left) * (rect.size.height / rect.size.width);
+                auto height = object->m_slopeUphill ? rect.getMinY() + rise : rect.getMaxY() - rise;
+                constexpr double hazardOffset = 4.0;
+                if (object->m_slopeIsHazard)
+                    height += solidAbove ? -hazardOffset : hazardOffset;
+                auto y = static_cast<float>(height);
+#else
                 // The engine includes the hazard offset in the diagonal height.
                 auto y = static_cast<float>(object->slopeYPos(x));
+#endif
                 return solidAbove ? std::min(y, flatY) : std::max(y, flatY);
             };
             auto polygon = overlap(rectPolygon(player->getObjectRect()),
