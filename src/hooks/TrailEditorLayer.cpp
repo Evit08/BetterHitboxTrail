@@ -97,12 +97,15 @@ class $modify(TrailEditorLayer, LevelEditorLayer)
             overlay->reset();
     }
 
+    // Geode's iOS bindings lack addresses for the playtest pause and resume hooks.
+#ifndef GEODE_IS_IOS
     void onPausePlaytest()
     {
         LevelEditorLayer::onPausePlaytest();
         if (auto trail = getTrail(this))
             trail->refreshDrawing(this);
     }
+#endif
 
     void onStopPlaytest()
     {
@@ -112,10 +115,12 @@ class $modify(TrailEditorLayer, LevelEditorLayer)
             trail->refreshDrawing(this);
     }
 
+#ifndef GEODE_IS_IOS
     void onResumePlaytest()
     {
         LevelEditorLayer::onResumePlaytest();
         if (auto trail = getTrail(this))
             trail->refreshDrawing(this);
     }
+#endif
 };
