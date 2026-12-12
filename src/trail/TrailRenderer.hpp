@@ -4,7 +4,9 @@
 #include "TrailSettings.hpp"
 #include <array>
 #include <deque>
+#include <limits>
 #include <optional>
+#include <ranges>
 #include <vector>
 
 namespace hitboxtrail::trailrenderer
@@ -13,37 +15,73 @@ namespace hitboxtrail::trailrenderer
     {
         All,
         NonClick,
-        ClickOnly,
-        Dots
+        ClickOnly
     };
 
     class TrailRenderer
     {
+        using StateRange = std::ranges::subrange<std::deque<TrailState>::const_iterator>;
+
     public:
+        static constexpr float kLineMarkerRadius = 2.f;
+        static constexpr float kReleaseThickness = 0.5f;
+
+        std::vector<cocos2d::CCPoint> const &lineReleaseCenters(
+            std::deque<TrailState> const &player1States, std::deque<TrailState> const &player2States,
+            trailsettings::RenderSettings const &settings, std::optional<cocos2d::CCRect> const &visible,
+            size_t length);
+
         template <class Emit>
         void drawTrail(std::deque<TrailState> const &player1States,
                        std::deque<TrailState> const &player2States,
                        trailsettings::RenderSettings const &settings,
-                       std::optional<cocos2d::CCRect> const &visible, Emit &&emit)
+                       std::optional<cocos2d::CCRect> const &visible, double now, Emit &&emit,
+                       size_t length = std::numeric_limits<size_t>::max())
         {
+            auto player1 = recentStates(player1States, length);
+            auto player2 = recentStates(player2States, length);
+            if (settings.lineTrail)
+            {
+                drawLineMarkers(player1, settings, visible, emit);
+                drawLineMarkers(player2, settings, visible, emit);
+                return;
+            }
             auto split = settings.clickOnTop && !settings.onlyClickRelease;
-            auto basePass = split ? DrawPass::NonClick : DrawPass::All;
-            drawStates(player1States, settings, basePass, visible, emit);
-            drawStates(player2States, settings, basePass, visible, emit);
-            if (split)
+            // Only Player keeps its short lookback. A single pass can draw
+            // directly without building any additional lists.
+            if (settings.forceSingle || !split)
             {
-                drawStates(player1States, settings, DrawPass::ClickOnly, visible, emit);
-                drawStates(player2States, settings, DrawPass::ClickOnly, visible, emit);
+                drawDirect(player1, player2, settings, visible, now, emit);
+                return;
             }
-            if (settings.clickDot)
-            {
-                drawStates(player1States, settings, DrawPass::Dots, visible, emit);
-                drawStates(player2States, settings, DrawPass::Dots, visible, emit);
-            }
+
+            classify(player1, settings, visible, now, m_passItems[0]);
+            classify(player2, settings, visible, now, m_passItems[1]);
+            // Preserve pass -> player -> layer/state order for alpha blending.
+            for (auto const &items : m_passItems)
+                drawItems(items.base, settings, emit);
+            for (auto const &items : m_passItems)
+                drawItems(items.clicks, settings, emit);
+        }
+
+        static cocos2d::ccColor4F trailColor(TrailState::Click click, cocos2d::ccColor4F base,
+                                             bool colorClicks, trailsettings::RenderSettings const &settings,
+                                             bool hitboxColors = true);
+
+        static cocos2d::ccColor4F trailColor(TrailState const &state, cocos2d::ccColor4F base,
+                                             bool colorClicks, trailsettings::RenderSettings const &settings,
+                                             bool hitboxColors = true)
+        {
+            return trailColor(state.click, base, colorClicks, settings, hitboxColors);
         }
 
     private:
         using Layer = HitboxLayer;
+
+        static StateRange recentStates(std::deque<TrailState> const &states, size_t length)
+        {
+            return {trailWindowStart(states, length), states.end()};
+        }
 
         struct LayerColors
         {
@@ -57,29 +95,95 @@ namespace hitboxtrail::trailrenderer
             float age;
         };
 
-        static cocos2d::ccColor4F trailColor(TrailState const &state, cocos2d::ccColor4F base,
-                                             bool colorClicks, trailsettings::RenderSettings const &settings,
-                                             bool hitboxColors = true);
-        static float ageOpacity(float age, trailsettings::RenderSettings const &settings);
+        struct PassItems
+        {
+            std::vector<BatchItem> base, clicks;
+        };
+
+        static bool offscreen(cocos2d::CCRect const &rect, std::optional<cocos2d::CCRect> const &visible)
+        {
+            return visible && (rect.getMaxX() < visible->getMinX() || rect.getMinX() > visible->getMaxX() ||
+                               rect.getMaxY() < visible->getMinY() || rect.getMinY() > visible->getMaxY());
+        }
+
+        static float sampleAge(TrailState const &state, trailsettings::RenderSettings const &settings, double now)
+        {
+            return settings.fadeWithAge && state.effects.fade
+                       ? trailfade::remaining(state.capturedAt, now, settings.fadeDuration)
+                       : 1.f;
+        }
+
+        static void classify(StateRange states,
+                             trailsettings::RenderSettings const &settings,
+                             std::optional<cocos2d::CCRect> const &visible, double now,
+                             PassItems &items)
+        {
+            items.base.clear();
+            items.clicks.clear();
+            for (auto const &state : states)
+            {
+                if ((state.betweenFrame && !settings.colorClicks) || offscreen(state.rect, visible))
+                    continue;
+                auto age = sampleAge(state, settings, now);
+                if (age <= 0.f)
+                    continue;
+                auto click = state.click == TrailState::Click::Press || state.click == TrailState::Click::Release;
+                (click ? items.clicks : items.base).push_back({&state, age});
+            }
+        }
+
+        template <class Emit>
+        static void drawItems(std::vector<BatchItem> const &items,
+                              trailsettings::RenderSettings const &settings, Emit &&emit)
+        {
+            if (settings.globalLayerOrder)
+            {
+                for (auto layer : settings.layerOrder)
+                    for (auto const &item : items)
+                        drawLayer(layer, *item.state, item.age, settings, emit);
+            }
+            else
+            {
+                for (auto const &item : items)
+                    drawAll(*item.state, item.age, settings, emit);
+            }
+        }
+
+        template <class Emit>
+        void drawDirect(StateRange player1States, StateRange player2States,
+                        trailsettings::RenderSettings const &settings,
+                        std::optional<cocos2d::CCRect> const &visible, double now, Emit &&emit)
+        {
+            auto split = settings.clickOnTop && !settings.onlyClickRelease;
+            auto basePass = split ? DrawPass::NonClick : DrawPass::All;
+            drawStates(player1States, settings, basePass, visible, now, emit);
+            drawStates(player2States, settings, basePass, visible, now, emit);
+            if (split)
+            {
+                drawStates(player1States, settings, DrawPass::ClickOnly, visible, now, emit);
+                drawStates(player2States, settings, DrawPass::ClickOnly, visible, now, emit);
+            }
+        }
+
         static LayerColors layerColors(TrailState const &state, cocos2d::ccColor4F base,
                                        bool colorClicks, float age,
                                        trailsettings::RenderSettings const &settings,
                                        bool hitboxColors = true);
 
         template <class Emit>
-        void drawStates(std::deque<TrailState> const &states,
+        void drawStates(StateRange states,
                         trailsettings::RenderSettings const &settings, DrawPass pass,
-                        std::optional<cocos2d::CCRect> const &visible, Emit &&emit)
+                        std::optional<cocos2d::CCRect> const &visible, double now, Emit &&emit)
         {
             auto onlyClickRelease = settings.onlyClickRelease;
-            auto showBetweenFrames = settings.showBetweenFrames;
+            auto showBetweenFrames = settings.colorClicks || onlyClickRelease;
             auto isClick = [](TrailState const &state)
             {
                 return state.click == TrailState::Click::Press || state.click == TrailState::Click::Release;
             };
             auto skipBase = [&](TrailState const &state)
             {
-                if (state.betweenFrame && !showBetweenFrames && pass != DrawPass::Dots)
+                if (state.betweenFrame && !showBetweenFrames)
                     return true;
                 return onlyClickRelease && !isClick(state);
             };
@@ -90,31 +194,15 @@ namespace hitboxtrail::trailrenderer
                 case DrawPass::NonClick:
                     return !isClick(state);
                 case DrawPass::ClickOnly:
-                case DrawPass::Dots:
                     return isClick(state);
                 case DrawPass::All:
                     break;
                 }
                 return true;
             };
-            // Adapted from thesillydoggo.qolmod
-            auto offscreen = [&](TrailState const &state)
+            if (settings.forceSingle)
             {
-                if (!visible)
-                    return false;
-                auto view = *visible;
-                auto rect = state.rect;
-                return rect.getMaxX() < view.getMinX() || rect.getMinX() > view.getMaxX() ||
-                       rect.getMaxY() < view.getMinY() || rect.getMinY() > view.getMaxY();
-            };
-            auto skip = [&](TrailState const &state)
-            {
-                return skipBase(state) || !inPass(state) || offscreen(state);
-            };
-
-            if (settings.forceSingle && (settings.onlyClickRelease || pass != DrawPass::Dots))
-            {
-                // Enable Only Player alongside Only Click and Release
+                // Enable Only Player alongside Only Click
                 // displaying the hitbox state only at the moment of the click or release
                 auto window = static_cast<size_t>(kFlashTicks);
                 auto begin = states.size() > window ? states.size() - window : size_t{0};
@@ -124,27 +212,27 @@ namespace hitboxtrail::trailrenderer
                     if (skipBase(state))
                         continue;
                     if (inPass(state))
-                        drawEntry(state, 1.f, settings, pass, emit);
+                        drawAll(state, 1.f, settings, emit);
                     break;
                 }
                 return;
             }
 
-            auto total = static_cast<float>(states.size());
-            auto ageFor = [&](size_t idx)
+            auto skip = [&](TrailState const &state)
             {
-                return total > 1.f ? static_cast<float>(idx) / (total - 1.f) : 1.f;
+                return skipBase(state) || offscreen(state.rect, visible);
             };
 
-            if (settings.batchLayers && pass != DrawPass::Dots)
+            if (settings.globalLayerOrder)
             {
                 m_batch.clear();
-                for (size_t idx = 0; idx < states.size(); ++idx)
+                for (auto const &state : states)
                 {
-                    auto const &state = states[idx];
                     if (skip(state))
                         continue;
-                    m_batch.push_back({&state, ageFor(idx)});
+                    auto age = sampleAge(state, settings, now);
+                    if (age > 0.f)
+                        m_batch.push_back({&state, age});
                 }
                 for (auto layer : settings.layerOrder)
                     for (auto const &item : m_batch)
@@ -152,43 +240,47 @@ namespace hitboxtrail::trailrenderer
             }
             else
             {
-                for (size_t idx = 0; idx < states.size(); ++idx)
+                for (auto const &state : states)
                 {
-                    auto const &state = states[idx];
                     if (skip(state))
                         continue;
-                    drawEntry(state, ageFor(idx), settings, pass, emit);
+                    auto age = sampleAge(state, settings, now);
+                    if (age > 0.f)
+                        drawAll(state, age, settings, emit);
                 }
             }
         }
 
-        template <class Emit>
-        static void drawEntry(TrailState const &state, float age,
-                              trailsettings::RenderSettings const &settings, DrawPass pass, Emit &&emit)
+        template <class Visit>
+        static void visitLineMarkers(StateRange states, trailsettings::RenderSettings const &settings,
+                                     std::optional<cocos2d::CCRect> const &visible, Visit &&visit)
         {
-            if (pass == DrawPass::Dots)
-                drawDot(state, settings, emit);
-            else
-                drawAll(state, age, settings, emit);
+            if (!settings.colorClicks)
+                return;
+
+            for (auto const &state : states)
+            {
+                if (!state.effects.lineMarker || offscreen(state.rect, visible))
+                    continue;
+                auto centre = cocos2d::CCPointMake(state.rect.getMidX(), state.rect.getMidY());
+                visit(centre, settings.lineCol, state.click == TrailState::Click::Release);
+            }
         }
 
         template <class Emit>
-        static void drawDot(TrailState const &state, trailsettings::RenderSettings const &settings, Emit &&emit)
+        static void drawLineMarkers(StateRange states, trailsettings::RenderSettings const &settings,
+                                    std::optional<cocos2d::CCRect> const &visible, Emit &&emit)
         {
-            auto hollow = state.click == TrailState::Click::Release;
-            auto const clear = cocos2d::ccColor4F{0.f, 0.f, 0.f, 0.f};
-            auto fill = hollow ? clear : settings.dotCol;
-            auto outline = hollow ? settings.dotCol : clear;
-            auto thickness = hollow ? kClickDotThickness : 0.f;
-            auto half = kClickDotSize / 2.f;
-            auto centre = cocos2d::CCPointMake(state.rect.getMidX(), state.rect.getMidY());
-            if (settings.dotCircle)
+            cocos2d::ccColor4F const clear{0.f, 0.f, 0.f, 0.f};
+            auto radius = kLineMarkerRadius * settings.masterThick;
+            auto releaseThickness = kReleaseThickness * settings.masterThick;
+            visitLineMarkers(states, settings, visible, [&](auto centre, auto color, bool release)
             {
-                trailgeometry::appendCircle(emit, centre, half, thickness, fill, outline);
-                return;
-            }
-            cocos2d::CCRect rect(centre.x - half, centre.y - half, kClickDotSize, kClickDotSize);
-            trailgeometry::appendRect(emit, rect, thickness, fill, outline);
+                if (release)
+                    trailgeometry::appendCircle(emit, centre, radius, releaseThickness, clear, color);
+                else
+                    trailgeometry::appendCircle(emit, centre, radius, 0.f, color, clear);
+            });
         }
 
         template <class Emit>
@@ -252,9 +344,9 @@ namespace hitboxtrail::trailrenderer
             }
         }
 
-        static constexpr float kClickDotSize = 3.f;
-        static constexpr float kClickDotThickness = 0.5f;
-
         std::vector<BatchItem> m_batch;
+        std::vector<cocos2d::CCPoint> m_releaseCenters;
+        // Pointers are consumed during the same draw; only capacity is reused.
+        std::array<PassItems, 2> m_passItems;
     };
 }

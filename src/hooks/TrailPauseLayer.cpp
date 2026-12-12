@@ -3,6 +3,7 @@
 #include "../CollisionOverlay.hpp"
 #include "../ModDetection.hpp"
 #include "../TrailNode.hpp"
+#include "../trail/TrailSettings.hpp"
 #include "../ui/SettingsMenu.hpp"
 
 using namespace geode::prelude;
@@ -64,12 +65,12 @@ namespace
 #ifndef GEODE_IS_MOBILE
 $execute
 {
-    static auto s_hideButtonListener = listenForSettingChanges<bool>("hide-pause-menu-button", [](bool hidden)
+    listenForSettingChanges<std::string_view>(trailsettings::kOpenSettingsViaKey, [](std::string_view via)
     {
         auto scene = CCDirector::get()->getRunningScene();
         if (!scene)
             return;
-        updateTrailButton(scene->getChildByType<PauseLayer>(0), hidden);
+        updateTrailButton(scene->getChildByType<PauseLayer>(0), via == "Keybind");
     });
 }
 #endif
@@ -84,7 +85,7 @@ class $modify(TrailPauseLayer, PauseLayer)
 
         bool hidden = false;
 #ifndef GEODE_IS_MOBILE
-        hidden = Mod::get()->getSettingValue<bool>("hide-pause-menu-button");
+        hidden = Mod::get()->getSettingValue<std::string_view>(trailsettings::kOpenSettingsViaKey) == "Keybind";
 #endif
         updateTrailButton(this, hidden);
     }

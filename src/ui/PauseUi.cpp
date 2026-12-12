@@ -8,7 +8,10 @@
 #include <Geode/ui/TextInput.hpp>
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -26,6 +29,7 @@ namespace hitboxtrail
         constexpr float kRowWidth = 213.f;
         constexpr float kRowHeight = 24.f;
         constexpr float kRowSpacing = 22.f;
+        constexpr float kRowGap = 8.f;
         constexpr int kVisibleRows = 6;
         constexpr float kSidebarGap = 1.f;
         constexpr float kTabButtonScale = 0.9f;
@@ -47,18 +51,19 @@ namespace hitboxtrail
         constexpr float kCloseShift = 4.f;
         constexpr float kTitleSpace = 44.f;
         constexpr float kScrollbarInset = 2.f;
-        constexpr ccColor3B kBackgroundTint{80, 131, 255};
+        constexpr ccColor3B kBackgroundTint{88, 144, 255};
         constexpr ccColor4B kBackgroundOverlay{87, 80, 255, 20};
-        constexpr ccColor3B kPanelTint{27, 27, 27}; // 패널 배경색 (단색 그대로 표시됨, 값을 키우면 더 밝아짐)
+        constexpr ccColor3B kPanelTint{30, 30, 30}; // 패널 배경색 (단색 그대로 표시됨, 값을 키우면 더 밝아짐)
         constexpr float kPanelRadius = 6.f;  // 탭창/설정창 모서리 둥글기 (값을 키우면 더 둥글어짐)
         constexpr int kPanelCornerSegments = 20; // 모서리 곡선 부드러움 (값이 클수록 매끈함)
 #ifdef GEODE_IS_MOBILE
-        constexpr int kPageCount = 6;
-#else
         constexpr int kPageCount = 7;
+#else
+        constexpr int kPageCount = 8;
 #endif
 
-        constexpr char const *kPageNames[] = {"General", "Layers", "Trail", "Clicks", "Visual", "Thickness", "Menu"};
+        constexpr char const *kPageNames[] = {"General", "Layers", "Trail", "Clicks", "Visuals", "Thickness", "Highlight", "Menu"};
+        int s_lastPage = 0;
 
         struct NumberSetting
         {
@@ -70,6 +75,7 @@ namespace hitboxtrail
             double lo;
             double hi;
             bool isInt;
+            char const *unit = "%";
         };
 
         ButtonSprite *makeSidebarSprite(char const *name, bool selected)
@@ -190,6 +196,26 @@ namespace hitboxtrail
             return "";
         }
 
+        char const *layerInfoOf(HitboxLayer layer)
+        {
+            switch (layer)
+            {
+            case HitboxLayer::Main:
+                return "Detects contact with Interactive Objects and handles collisions with unrotated spikes and slopes. "
+                       "Drag the hitbox to adjust its Layer Order.";
+            case HitboxLayer::Blue:
+                return "Handles collisions with solid and breakable objects. "
+                       "Drag the hitbox to adjust its Layer Order.";
+            case HitboxLayer::Circle:
+                return "Handles collisions with circular hitboxes. "
+                       "Drag the hitbox to adjust its Layer Order.";
+            case HitboxLayer::Rotation:
+                return "Handles collisions with rotated spikes. A collision is registered only when both the square hitbox "
+                       "and the rotation hitbox make contact with the rotated spike. Drag the hitbox to adjust its Layer Order.";
+            }
+            return "";
+        }
+
         char const *colorKeyOf(HitboxLayer layer)
         {
             switch (layer)
@@ -224,7 +250,7 @@ namespace hitboxtrail
             PopupLayout m_layout{};
             float m_rowX = 0.f;
             float m_rowY = 0.f;
-            int m_page = 0;
+            int m_page = s_lastPage;
             int m_rowIndex = 0;
             std::vector<CCMenu *> m_layerRows;
             CCMenu *m_dragRow = nullptr;
@@ -299,6 +325,7 @@ namespace hitboxtrail
                 if (page == m_page)
                     return;
                 m_page = page;
+                s_lastPage = page;
                 rebuildLater();
             }
 
@@ -341,70 +368,101 @@ namespace hitboxtrail
                 row->setLayout(RowLayout::create()
                                    ->setAxisAlignment(AxisAlignment::Start)
                                    ->setAutoScale(false)
-                                   ->setGap(8.f));
+                                   ->setGap(kRowGap));
                 row->setPosition({m_rowX + kRowPadLeft / 2.f, m_rowY - static_cast<float>(m_rowIndex) * kRowSpacing});
                 ++m_rowIndex;
                 m_rowParent->addChild(row);
                 return row;
             }
 
-            CCMenu *toggleRow(char const *label, char const *key, bool fallback, bool geodeSetting = false, char const *info = nullptr)
+            CCMenuItemSpriteExtra *makeInfoButton(char const *label, char const *info)
+            {
+                return CCMenuItemExt::createSpriteExtraWithFrameName("GJ_infoIcon_001.png", 0.5f * kSettingScale, [label, info](CCMenuItemSpriteExtra *)
+                                                                          { FLAlertLayer::create(label, info, "OK")->show(); });
+            }
+
+            CCMenu *toggleRow(char const *label, char const *key, std::optional<bool> fallback,
+                              char const *info = nullptr)
             {
                 auto row = newRow();
-                auto toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.6f * kSettingScale, [this, key, geodeSetting](CCMenuItemToggler *t)
+                auto toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.6f * kSettingScale, [this, key](CCMenuItemToggler *t)
                                                                                {
                     auto on = !t->isToggled();
-                    if (geodeSetting)
-                        Mod::get()->setSettingValue<bool>(key, on);
-                    else
-                        Mod::get()->setSavedValue<bool>(key, on);
-                    applySettings(); });
-                toggler->toggle(geodeSetting ? Mod::get()->getSettingValue<bool>(key) : Mod::get()->getSavedValue<bool>(key, fallback));
+                    Mod::get()->setSavedValue<bool>(key, on);
+                    applySettings();
+                    if (std::string_view(key) == "line-trail")
+                        rebuildLater();
+                });
+                if (fallback)
+                    toggler->toggle(Mod::get()->getSavedValue<bool>(key, *fallback));
+                else
+                    toggler->toggle(trailsettings::loadBool(key));
                 row->addChild(toggler);
                 auto text = CCLabelBMFont::create(label, "bigFont.fnt");
                 fitWidth(text, 0.5f * kSettingScale, info ? kToggleLabelMax - kInfoWidth : kToggleLabelMax);
                 row->addChild(text);
                 if (info)
-                    row->addChild(CCMenuItemExt::createSpriteExtraWithFrameName("GJ_infoIcon_001.png", 0.5f * kSettingScale, [label, info](CCMenuItemSpriteExtra *)
-                                                                                { FLAlertLayer::create(label, info, "OK")->show(); }));
+                    row->addChild(makeInfoButton(label, info));
                 return row;
             }
 
-            void addChoice(char const *label, char const *key, char const *fallback, std::vector<std::string> const &options)
+            void addChoice(char const *label, char const *key, char const *fallback,
+                           std::vector<std::string> const &options, bool geodeSetting = false,
+                           char const *info = nullptr)
             {
                 auto row = newRow();
                 auto text = CCLabelBMFont::create(fmt::format("{}:", label).c_str(), "bigFont.fnt");
-                fitWidth(text, 0.5f * kSettingScale, kChoiceLabelMax);
-
                 auto longest = std::max_element(options.begin(), options.end(), [](auto const &a, auto const &b)
                                                 { return a.size() < b.size(); });
                 auto value = CCLabelBMFont::create(longest->c_str(), "bigFont.fnt");
-                fitWidth(value, 0.5f * kSettingScale, kChoiceValueMax);
 
-                auto indexOf = [options, key, fallback]
+                auto indexOf = [options, key, fallback, geodeSetting]
                 {
-                    auto current = Mod::get()->getSavedValue<std::string>(key, fallback);
+                    auto mod = Mod::get();
+                    auto current = geodeSetting ? mod->getSettingValue<std::string>(key)
+                                                : mod->getSavedValue<std::string>(key, fallback);
                     auto it = std::find(options.begin(), options.end(), current);
                     return it == options.end() ? 0 : static_cast<int>(it - options.begin());
                 };
-                value->setString(options[indexOf()].c_str());
-
-                auto step = [row, value, options, key, indexOf](int delta)
+                auto step = [row, value, options, key, indexOf, geodeSetting](int delta)
                 {
                     auto count = static_cast<int>(options.size());
                     auto next = (indexOf() + delta + count) % count;
-                    Mod::get()->setSavedValue<std::string>(key, options[next]);
+                    if (geodeSetting)
+                        Mod::get()->setSettingValue<std::string>(key, options[next]);
+                    else
+                        Mod::get()->setSavedValue<std::string>(key, options[next]);
                     value->setString(options[next].c_str());
                     row->updateLayout();
                     applySettings();
                 };
 
-                row->addChild(CCMenuItemExt::createSpriteExtraWithFrameName("edit_leftBtn_001.png", 0.6f * kSettingScale, [step](CCMenuItemSpriteExtra *)
-                                                                            { step(-1); }));
+                auto left = CCMenuItemExt::createSpriteExtraWithFrameName("edit_leftBtn_001.png", 0.6f * kSettingScale, [step](CCMenuItemSpriteExtra *)
+                                                                          { step(-1); });
+                auto right = CCMenuItemExt::createSpriteExtraWithFrameName("edit_rightBtn_001.png", 0.6f * kSettingScale, [step](CCMenuItemSpriteExtra *)
+                                                                           { step(1); });
+                row->addChild(left);
                 row->addChild(text);
+                if (info)
+                {
+                    auto infoButton = makeInfoButton(label, info);
+                    auto controlsWidth = left->getScaledContentSize().width + right->getScaledContentSize().width +
+                                         infoButton->getScaledContentSize().width + 4.f * kRowGap;
+                    auto textWidth = text->getContentSize().width + value->getContentSize().width;
+                    auto scale = std::min(0.5f * kSettingScale, (row->getContentSize().width - controlsWidth) / textWidth);
+                    text->setScale(scale);
+                    value->setScale(scale);
+                    row->addChild(infoButton);
+                }
+                else
+                {
+                    fitWidth(text, 0.5f * kSettingScale, kChoiceLabelMax);
+                    fitWidth(value, 0.5f * kSettingScale, kChoiceValueMax);
+                }
+
+                value->setString(options[indexOf()].c_str());
                 row->addChild(value);
-                row->addChild(CCMenuItemExt::createSpriteExtraWithFrameName("edit_rightBtn_001.png", 0.6f * kSettingScale, [step](CCMenuItemSpriteExtra *)
-                                                                            { step(1); }));
+                row->addChild(right);
             }
 
 #ifndef GEODE_IS_MOBILE
@@ -429,24 +487,72 @@ namespace hitboxtrail
             }
 #endif
 
-            void addDotShapes()
+            void addFixedHighlightColors()
             {
-                auto row = newRow();
-                auto add = [this, row](char const *label, bool circle)
+                struct ColorOption
                 {
-                    auto toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.6f * kSettingScale, [this, circle](CCMenuItemToggler *)
-                                                                                   {
-                        Mod::get()->setSavedValue<bool>("click-dot-circle", circle);
-                        applySettings();
-                        rebuildLater(); });
-                    toggler->toggle(Mod::get()->getSavedValue<bool>("click-dot-circle", true) == circle);
-                    row->addChild(toggler);
-                    auto text = CCLabelBMFont::create(label, "bigFont.fnt");
-                    text->setScale(0.5f * kSettingScale);
-                    row->addChild(text);
+                    char const *label;
+                    char const *key;
                 };
-                add("Circle", true);
-                add("Rect", false);
+                constexpr ColorOption options[] = {
+                    {"SOLID", "fixed-highlight-blue-color"},
+                    {"SQUARE", "fixed-highlight-square-color"},
+                    {"CIRCLE", "fixed-highlight-circle-color"},
+                    {"ROTATION", "fixed-highlight-rotation-color"},
+                    {"CONTACTS", "fixed-highlight-contact-color"},
+                };
+
+                constexpr float gap = 4.f;
+                constexpr auto count = std::size(options);
+                constexpr float cellWidth = (kRowWidth - kRowPadLeft - gap * (count - 1)) / count;
+                auto colorRow = newRow();
+                colorRow->setLayout(RowLayout::create()
+                                        ->setAxisAlignment(AxisAlignment::Center)
+                                        ->setAutoScale(false)
+                                        ->setGap(gap));
+                for (auto const &option : options)
+                {
+                    auto key = option.key;
+                    auto cell = CCNode::create();
+                    cell->setContentSize({cellWidth, kRowHeight});
+                    cell->setAnchorPoint({0.5f, 0.5f});
+                    auto swatch = CCSprite::createWithSpriteFrameName("whiteSquare60_001.png");
+                    swatch->setScale(0.55f * kSettingScale);
+                    swatch->setColor(trailsettings::loadColor(key));
+                    swatch->setPosition({cellWidth / 2.f, kRowHeight / 2.f});
+                    cell->addChild(swatch);
+                    Ref<CCSprite> target = swatch;
+                    colorRow->addChild(CCMenuItemExt::createSpriteExtra(cell, [key, target](CCMenuItemSpriteExtra *)
+                    {
+                        auto picker = ColorPickPopup::create(trailsettings::loadColor(key));
+                        picker->setCallback([key, target](auto const &color)
+                        {
+                            ccColor3B rgb{color.r, color.g, color.b};
+                            trailsettings::saveColor(key, rgb);
+                            target->setColor(rgb);
+                            applySettings();
+                        });
+                        picker->show();
+                    }));
+                }
+
+                auto labelRow = newRow();
+                labelRow->setLayout(RowLayout::create()
+                                        ->setAxisAlignment(AxisAlignment::Center)
+                                        ->setAutoScale(false)
+                                        ->setGap(gap));
+                for (auto const &option : options)
+                {
+                    auto cell = CCNode::create();
+                    cell->setContentSize({cellWidth, kRowHeight});
+                    cell->setAnchorPoint({0.5f, 0.5f});
+                    auto label = CCLabelBMFont::create(option.label, "bigFont.fnt");
+                    fitWidth(label, 0.45f * kSettingScale, cellWidth - gap);
+                    label->setAnchorPoint({0.5f, 0.5f});
+                    label->setPosition({cellWidth / 2.f, kRowHeight / 2.f + 3.f});
+                    cell->addChild(label);
+                    labelRow->addChild(cell);
+                }
             }
 
             void addColor(CCMenu *row, char const *key)
@@ -520,30 +626,68 @@ namespace hitboxtrail
                 ccTouchEnded(touch, event);
             }
 
-            void addNumber(NumberSetting const &s)
+            static void disableRow(CCMenu *row)
+            {
+                for (auto child : CCArrayExt<CCNode *>(row->getChildren()))
+                {
+                    if (auto item = typeinfo_cast<CCMenuItem *>(child))
+                        item->setEnabled(false);
+                    else if (auto input = typeinfo_cast<TextInput *>(child))
+                        input->setEnabled(false);
+                    else if (auto label = typeinfo_cast<CCLabelBMFont *>(child))
+                        label->setColor({128, 128, 128});
+                }
+            }
+
+            CCMenu *addNumber(NumberSetting const &s)
             {
                 auto row = newRow();
                 auto text = CCLabelBMFont::create(fmt::format("{}:", s.label).c_str(), "bigFont.fnt");
                 fitWidth(text, 0.5f * kSettingScale, kNumberLabelMax);
 
                 auto input = TextInput::create(70.f, "", "bigFont.fnt");
+                input->setAlignment(Label::Alignment::Left);
                 input->setScale(0.8f * kSettingScale);
                 input->setLayoutOptions(AxisLayoutOptions::create()->setPrevGap(2.f));
                 input->setCommonFilter(CommonFilter::Uint);
                 input->setMaxCharCount(static_cast<int>(std::to_string(static_cast<int>(s.hi)).size()));
                 Ref<TextInput> shown = input;
 
+                CCLabelBMFont *unit = nullptr;
+                if (!s.isInt)
+                {
+                    unit = CCLabelBMFont::create(s.unit, "bigFont.fnt");
+                    unit->setScale(0.4f);
+                    unit->setColor({170, 170, 170});
+                    unit->setAnchorPoint({0.f, 0.f});
+                    input->addChild(unit);
+                }
+                auto fitInput = [input, unit]
+                {
+                    auto padding = input->getPadding().x;
+                    auto valueWidth = input->getContentLabel()->getContentSize().width * input->getFontScale();
+                    // Keep an empty field usable while fitting populated fields to their value and unit.
+                    valueWidth = std::max(12.f, valueWidth);
+                    auto unitWidth = unit ? 2.f + unit->getScaledContentSize().width : 0.f;
+                    input->setContentSize({padding * 2.f + valueWidth + unitWidth, input->getContentSize().height});
+                    if (unit)
+                        unit->setPosition({padding + valueWidth + 2.f, 3.f});
+                    if (auto parent = input->getParent())
+                        parent->updateLayout();
+                };
+
                 auto read = [s]
                 {
                     auto mod = Mod::get();
                     auto stored = s.isInt
-                                      ? static_cast<double>(mod->getSavedValue<int64_t>(s.key, static_cast<int64_t>(s.fallback)))
+                                      ? static_cast<double>(trailsettings::loadInt(s.key))
                                       : mod->getSavedValue<double>(s.key, s.fallback);
                     return std::round(stored * s.scale);
                 };
-                auto show = [shown, read]
+                auto show = [shown, read, fitInput]
                 {
                     shown->setString(std::to_string(static_cast<int>(read())), false);
+                    fitInput();
                 };
                 auto store = [s](double value)
                 {
@@ -559,8 +703,9 @@ namespace hitboxtrail
                     store(read() + delta);
                     show();
                 };
-                input->setCallback([store](std::string const &typed)
+                input->setCallback([store, fitInput](std::string const &typed)
                                    {
+                    fitInput();
                     auto value = utils::numFromString<int>(typed);
                     if (value.isOk())
                         store(value.unwrap()); });
@@ -570,17 +715,9 @@ namespace hitboxtrail
                                                                             { change(-s.step); }));
                 row->addChild(text);
                 row->addChild(input);
-                if (!s.isInt)
-                {
-                    auto percent = CCLabelBMFont::create("%", "bigFont.fnt");
-                    percent->setScale(0.4f);
-                    percent->setColor({170, 170, 170});
-                    percent->setAnchorPoint({1.f, 0.f});
-                    percent->setPosition({input->getContentSize().width - 4.f, 3.f});
-                    input->addChild(percent);
-                }
                 row->addChild(CCMenuItemExt::createSpriteExtraWithFrameName("edit_rightBtn_001.png", 0.6f * kSettingScale, [change, s](CCMenuItemSpriteExtra *)
                                                                             { change(s.step); }));
+                return row;
             }
 
             void addTitleResetButton()
@@ -638,6 +775,7 @@ namespace hitboxtrail
                 m_rowX = m_layout.contentX;
                 m_rowY = m_layout.firstRowY;
                 addSidebar();
+                auto lineTrail = trailsettings::loadBool("line-trail");
 
                 switch (m_page)
                 {
@@ -647,8 +785,8 @@ namespace hitboxtrail
                     toggleRow("Show on Death", "hitbox-trail-on-death", true);
                     toggleRow("Always Show", "always-show-hitbox-trail", false);
                     toggleRow("Only Player", "only-player-enabled", false);
-                    toggleRow("Only Click and Release", "only-click-release-enabled", false);
-                    toggleRow("Mod Detection", "mod-detection", true, false,
+                    toggleRow("Only Click", "only-click-enabled", false);
+                    toggleRow("Mod Detection", "mod-detection", true,
                               "Automatically turns on the hitbox trail when Show Hitboxes is enabled in MegaHack, QOLMod, or Eclipse.");
                     break;
                 }
@@ -659,57 +797,82 @@ namespace hitboxtrail
                     constexpr int kLast = static_cast<int>(kHitboxLayerCount) - 1;
                     for (int pos = kLast; pos >= 0; --pos)
                     {
-                        auto row = toggleRow(trailsettings::layerLabel(order[pos]), enabledKeyOf(order[pos]), true);
+                        auto row = toggleRow(trailsettings::layerLabel(order[pos]), enabledKeyOf(order[pos]), true,
+                                             layerInfoOf(order[pos]));
                         addColor(row, colorKeyOf(order[pos]));
                         m_layerRows.push_back(row);
                     }
 
-                    toggleRow("Batch Layer Overlap", "batch-layer-overlap", false, false,
-                              "Draws hitboxes in row order across the whole trail.");
+                    toggleRow("Global Layer Order", "global-layer-order", false,
+                              "Draws hitboxes in layer order across the whole trail.");
                     break;
                 }
 
                 case 2: // Trail
-                    addChoice("Capture Rate", "trail-capture-rate", "240",
-                              {"240", "120", "80", "60", "48", "40", "30", "24", "20", "16", "15", "12", "10", "8", "6", "5", "4", "3", "2", "1"});
-                    addNumber({"Length", "trail-length", 240, 1, 10, 1, 1024, true});
-                    toggleRow("Unlimited", "trail-no-limit", false);
-                    addNumber({"Opacity", "opacity", 1.0, 100, 5, 0, 100, false});
-                    addNumber({"Thickness", "thickness", 1.0, 100, 5, 1, 200, false});
-                    toggleRow("Hitbox Between Frames", "hitbox-between-frames", true, false,
-                              "When using CBF or CBS, this also records a hitbox position at the exact sub-tick moment a click/release occurs. "
-                              "Turn off to only record hitbox positions on regular game ticks, since sub-tick hitboxes aren't actual collision points.");
-                    break;
-
-                case 3: // Clicks
                 {
-                    auto clicks = toggleRow("Color Clicks", "color-clicks", true);
-                    addColor(clicks, "click-color");
-                    addColor(clicks, "release-color");
-                    toggleRow("Draw on Top", "click-release-on-top", false);
-                    auto held = toggleRow("Color when Held", "color-when-held", true);
-                    addColor(held, "hold-color");
-                    auto dot = toggleRow("Click Dot", "click-dot", false);
-                    addColor(dot, "click-dot-color");
-                    addDotShapes();
-                    toggleRow("Blue Hitbox Color Clicks", "blue-hitbox-color-clicks", false);
+                    addNumber({"Length", "trail-length", 240, 1, 10, 1, 1024, true});
+                    toggleRow("Unlimited", "trail-no-limit", false,
+                              "Uses camera culling during gameplay. The full trail is shown when you enter the editor.");
+                    auto opacity = addNumber({"Opacity", "opacity", 1.0, 100, 5, 0, 100, false});
+                    if (lineTrail)
+                        disableRow(opacity);
+                    addNumber({"Thickness", "thickness", 1.0, 100, 5, 1, 200, false});
                     break;
                 }
 
-                case 4: // Visual
-                    toggleRow("Fill Hitbox", "fill-hitbox", false);
-                    addNumber({"Fill Opacity", "fill-opacity", 0.25, 100, 5, 0, 100, false});
-                    toggleRow("Fade with Age", "fade-with-age", false);
-                    toggleRow("Collision Overlap", "collision-overlap-enabled", true, false,
-                              "Highlights the area where the player hitbox overlaps the object that caused a collision.");
+                case 3: // Clicks
+                {
+                    auto clicks = toggleRow("Color Clicks", "color-clicks", true,
+                                            "Colors hitboxes on press and release. "
+                                            "For sub-tick inputs, adds a hitbox at the input position.");
+                    addColor(clicks, "click-color");
+                    addColor(clicks, "release-color");
+                    toggleRow("Draw on Top", "click-release-on-top", true);
+                    auto held = toggleRow("Color when Held", "color-when-held", true);
+                    addColor(held, "hold-color");
+                    toggleRow("Solid Hitbox Color Clicks", "blue-hitbox-color-clicks", false);
                     break;
+                }
+
+                case 4: // Visuals
+                {
+                    auto fill = toggleRow("Fill Hitbox", "fill-hitbox", false);
+                    auto fillOpacity = addNumber({"Fill Opacity", "fill-opacity", 0.25, 100, 5, 0, 100, false});
+                    auto fade = toggleRow("Fade with Age", "fade-with-age", false);
+                    auto fadeTime = addNumber({"Fade Time", "fade-duration", trailfade::kDefaultDuration, 1000, 50, 50, 60000, false, "ms"});
+                    if (lineTrail)
+                        for (auto row : {fill, fillOpacity, fade, fadeTime})
+                            disableRow(row);
+                    auto line = toggleRow("Line Trail", "line-trail", false,
+                                          "Shows the hitbox trail as a line and clicks as dots.");
+                    addColor(line, "line-trail-color");
+                    break;
+                }
 
                 case 5: // Thickness
                 {
                     auto scroll = beginScroll(static_cast<int>(trailsettings::kThicknessEntries.size()));
-                    for (auto const &entry : trailsettings::kThicknessEntries)
-                        addNumber({entry.label, entry.key, entry.fallback, 100, 10, 1, 1000, false});
+                    for (size_t group = 0; group < trailsettings::kThicknessEntries.size(); group += 4)
+                        for (auto offset : {1u, 0u, 2u, 3u})
+                        {
+                            auto const &entry = trailsettings::kThicknessEntries[group + offset];
+                            addNumber({entry.label, entry.key, entry.fallback, 100, 10, 1, 1000, false});
+                        }
                     endScroll(scroll);
+                    break;
+                }
+
+                case 6: // Highlight
+                {
+                    toggleRow("Highlight Collisions", "highlight-collisions", true,
+                              "Highlights death contacts, including deaths prevented by Noclip.");
+                    toggleRow("Highlight Contacts", "highlight-contacts", false,
+                              "Highlights non-lethal contacts (e.g., orbs, portals, triggers, slopes).");
+                    addFixedHighlightColors();
+                    toggleRow("Complementary Highlight Color", trailsettings::kComplementaryHighlightColorKey,
+                              std::nullopt,
+                              "Uses the opposite of the hitbox color for highlights. "
+                              "When off, uses the colors selected above.");
                     break;
                 }
 
@@ -717,8 +880,9 @@ namespace hitboxtrail
                 default: // Menu
                     addOpenKey();
                     addChoice("Menu Font", "menu-font", "Ubuntu Mono", {"DejaVu Sans Mono", "Ubuntu Mono", "Hack", "Liberation Mono"});
-                    toggleRow("Hide Pause Menu Button", "hide-pause-menu-button", false, true,
-                              "You can turn this back on in the Geode mod settings.");
+                    addChoice("Open Settings Via", trailsettings::kOpenSettingsViaKey, trailsettings::kDefaultOpenSettingsVia,
+                              {"Keybind", "Pause Menu", "Both"}, true,
+                              "You can also change this in the Geode mod settings.");
                     break;
 #endif
                 }

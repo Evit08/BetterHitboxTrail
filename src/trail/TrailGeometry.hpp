@@ -5,10 +5,72 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <span>
+#include <utility>
+#include <vector>
 
 namespace hitboxtrail::trailgeometry
 {
     inline constexpr int kCircleSegments = 24;
+
+    template <class Draw>
+    void drawOutsideCircles(cocos2d::CCPoint from, cocos2d::CCPoint to, float radius,
+                            std::span<cocos2d::CCPoint const> centersByX,
+                            std::vector<std::pair<double, double>> &cuts, Draw &&draw)
+    {
+        cuts.clear();
+        double dx = static_cast<double>(to.x) - from.x;
+        double dy = static_cast<double>(to.y) - from.y;
+        auto lengthSquared = dx * dx + dy * dy;
+        if (lengthSquared == 0.0)
+            return;
+
+        auto minX = std::min(from.x, to.x) - radius;
+        auto maxX = std::max(from.x, to.x) + radius;
+        auto minY = std::min(from.y, to.y) - radius;
+        auto maxY = std::max(from.y, to.y) + radius;
+        auto first = std::ranges::lower_bound(centersByX, minX, {}, &cocos2d::CCPoint::x);
+        for (auto center = first; center != centersByX.end() && center->x <= maxX; ++center)
+        {
+            if (center->y < minY || center->y > maxY)
+                continue;
+            double x = static_cast<double>(center->x) - from.x;
+            double y = static_cast<double>(center->y) - from.y;
+            auto projection = (x * dx + y * dy) / lengthSquared;
+            auto cross = x * dy - y * dx;
+            auto distanceSquared = cross * cross / lengthSquared;
+            auto halfWidthSquared = (static_cast<double>(radius) * radius - distanceSquared) / lengthSquared;
+            if (halfWidthSquared <= 0.0)
+                continue;
+            auto halfWidth = std::sqrt(halfWidthSquared);
+            auto start = std::max(0.0, projection - halfWidth);
+            auto end = std::min(1.0, projection + halfWidth);
+            if (start < end)
+                cuts.emplace_back(start, end);
+        }
+
+        if (cuts.empty())
+        {
+            draw(from, to);
+            return;
+        }
+
+        std::ranges::sort(cuts);
+        auto pointAt = [&](double t)
+        {
+            return cocos2d::CCPointMake(static_cast<float>(from.x + dx * t),
+                                       static_cast<float>(from.y + dy * t));
+        };
+        double next = 0.0;
+        for (auto const &[start, end] : cuts)
+        {
+            if (next < start)
+                draw(pointAt(next), pointAt(start));
+            next = std::max(next, end);
+        }
+        if (next < 1.0)
+            draw(pointAt(next), to);
+    }
 
     inline cocos2d::CCRect insetRect(cocos2d::CCRect rect, float inset)
     {
@@ -96,8 +158,11 @@ namespace hitboxtrail::trailgeometry
                 point = rotatePointAround(point, centre, cosine, sine);
         }
 
-        emit(innerVerts[0], innerVerts[1], innerVerts[2], fill);
-        emit(innerVerts[0], innerVerts[2], innerVerts[3], fill);
+        if (fill.a > 0.f)
+        {
+            emit(innerVerts[0], innerVerts[1], innerVerts[2], fill);
+            emit(innerVerts[0], innerVerts[2], innerVerts[3], fill);
+        }
 
         for (int i = 0; i < 4; ++i)
         {
@@ -134,7 +199,8 @@ namespace hitboxtrail::trailgeometry
         {
             auto innerPoint0 = at(i, innerRadius);
             auto innerPoint1 = at(i + 1, innerRadius);
-            emit(centre, innerPoint0, innerPoint1, fill);
+            if (fill.a > 0.f)
+                emit(centre, innerPoint0, innerPoint1, fill);
 
             auto outerPoint0 = at(i, radius);
             auto outerPoint1 = at(i + 1, radius);

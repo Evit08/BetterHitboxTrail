@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TrailTypes.hpp"
+#include "TrailFade.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -53,19 +54,19 @@ namespace hitboxtrail::trailsettings
 
     inline constexpr std::array<ThicknessEntry, 16> kThicknessEntries{{
         {"Square", "square-hitbox-thickness", 1.0},
-        {"Blue", "blue-hitbox-thickness", 1.0},
+        {"Solid", "blue-hitbox-thickness", 1.0},
         {"Circle", "circle-hitbox-thickness", 1.0},
         {"Rotation", "rotation-hitbox-thickness", 1.0},
         {"Mini Square", "mini-square-hitbox-thickness", 0.9},
-        {"Mini Blue", "mini-blue-hitbox-thickness", 0.9},
+        {"Mini Solid", "mini-blue-hitbox-thickness", 0.9},
         {"Mini Circle", "mini-circle-hitbox-thickness", 0.9},
         {"Mini Rotation", "rotation-hitbox-mini-thickness", 0.9},
         {"Wave Square", "wave-square-hitbox-thickness", 0.85},
-        {"Wave Blue", "wave-blue-hitbox-thickness", 0.85},
+        {"Wave Solid", "wave-blue-hitbox-thickness", 0.85},
         {"Wave Circle", "wave-circle-hitbox-thickness", 0.85},
         {"Wave Rotation", "rotation-hitbox-wave-thickness", 0.85},
         {"Wave Mini Square", "wave-mini-square-hitbox-thickness", 0.8},
-        {"Wave Mini Blue", "wave-mini-blue-hitbox-thickness", 0.8},
+        {"Wave Mini Solid", "wave-mini-blue-hitbox-thickness", 0.8},
         {"Wave Mini Circle", "wave-mini-circle-hitbox-thickness", 0.8},
         {"Wave Mini Rotation", "rotation-hitbox-wave-mini-thickness", 0.8},
     }};
@@ -78,13 +79,11 @@ namespace hitboxtrail::trailsettings
         bool trailEnabled;
         bool onlyClickRelease;
         bool forceSingle;
-        bool showBetweenFrames;
         bool alwaysShow;
         bool modDetection;
         bool showOnDeath;
         bool noLimit;
         size_t length;
-        double captureRate;
     };
 
     struct RenderSettings
@@ -92,17 +91,21 @@ namespace hitboxtrail::trailsettings
         bool squareOn, blueOn, circleOn, rotOn, forceSingle;
         bool colorClicks, colorHeld, fadeWithAge;
         bool blueClicks;
-        bool fillOn;
-        bool clickDot, dotCircle;
-        bool batchLayers, onlyClickRelease;
-        bool showBetweenFrames, clickOnTop;
+        bool complementaryHighlightColor;
+        bool fillOn, lineTrail;
+        bool globalLayerOrder, onlyClickRelease;
+        bool clickOnTop;
         float opacity, masterThick;
         float fillAlpha;
         cocos2d::ccColor4F mainCol, blueCol, circleCol, rotCol;
-        cocos2d::ccColor4F pressCol, releaseCol, holdCol, dotCol;
+        cocos2d::ccColor4F fixedHighlightSquareCol, fixedHighlightBlueCol;
+        cocos2d::ccColor4F fixedHighlightCircleCol, fixedHighlightRotationCol;
+        cocos2d::ccColor4F fixedHighlightContactCol;
+        cocos2d::ccColor4F pressCol, releaseCol, holdCol, lineCol;
         ThickTable mainThick, blueThick, circleThick, rotThick;
         // Bottom to top. Later entries are drawn over earlier ones.
         std::array<HitboxLayer, kHitboxLayerCount> layerOrder = kDefaultLayerOrder;
+        double fadeDuration = trailfade::kDefaultDuration;
     };
 
     class TrailSettings
@@ -118,6 +121,10 @@ namespace hitboxtrail::trailsettings
     };
 
     inline constexpr cocos2d::enumKeyCodes kDefaultOpenMenuKey = cocos2d::KEY_H;
+#ifndef GEODE_IS_MOBILE
+    inline constexpr char kOpenSettingsViaKey[] = "open-settings-via";
+    inline constexpr char kDefaultOpenSettingsVia[] = "Both";
+#endif
 
     cocos2d::enumKeyCodes loadOpenMenuKey();
     void saveOpenMenuKey(cocos2d::enumKeyCodes key);
@@ -130,7 +137,7 @@ namespace hitboxtrail::trailsettings
     cocos2d::ccColor3B loadColor(char const *key);
     void saveColor(char const *key, cocos2d::ccColor3B color);
     void resetColors();
-    // Resets every setting saved by the in-game menus (toggles, numbers, colors, layer order).
+    // Resets every setting saved by the in-game menus.
     void resetAll();
 
     template <typename T>
@@ -145,35 +152,38 @@ namespace hitboxtrail::trailsettings
     using IntDefault = SettingDefault<int64_t>;
     using StringDefault = SettingDefault<std::string_view>;
 
+    inline constexpr char kComplementaryHighlightColorKey[] = "complementary-highlight-color";
+
     inline constexpr std::array kBoolDefaults{
         BoolDefault{"hitbox-trail-enabled", true},
         BoolDefault{"hitbox-trail-on-death", true},
         BoolDefault{"always-show-hitbox-trail", false},
         BoolDefault{"mod-detection", true},
         BoolDefault{"only-player-enabled", false},
-        BoolDefault{"only-click-release-enabled", false},
+        BoolDefault{"only-click-enabled", false},
         BoolDefault{"square-hitbox-enabled", true},
         BoolDefault{"blue-hitbox-enabled", true},
         BoolDefault{"circle-hitbox-enabled", true},
         BoolDefault{"rotation-hitbox-enabled", true},
-        BoolDefault{"batch-layer-overlap", false},
+        BoolDefault{"global-layer-order", false},
         BoolDefault{"trail-no-limit", false},
         BoolDefault{"color-clicks", true},
         BoolDefault{"click-release-on-top", true},
         BoolDefault{"color-when-held", true},
         BoolDefault{"fade-with-age", false},
         BoolDefault{"fill-hitbox", false},
-        BoolDefault{"click-dot", false},
-        BoolDefault{"click-dot-circle", true},
-        BoolDefault{"hitbox-between-frames", true},
+        BoolDefault{"line-trail", false},
         BoolDefault{"blue-hitbox-color-clicks", false},
-        BoolDefault{"collision-overlap-enabled", true},
+        BoolDefault{kComplementaryHighlightColorKey, false},
+        BoolDefault{"highlight-collisions", true},
+        BoolDefault{"highlight-contacts", false},
     };
 
     inline constexpr std::array kDoubleDefaults{
         DoubleDefault{"opacity", 1.0},
         DoubleDefault{"thickness", 1.0},
         DoubleDefault{"fill-opacity", 0.25},
+        DoubleDefault{"fade-duration", trailfade::kDefaultDuration},
     };
 
     inline constexpr std::array kIntDefaults{
@@ -181,7 +191,6 @@ namespace hitboxtrail::trailsettings
     };
 
     inline constexpr std::array kStringDefaults{
-        StringDefault{"trail-capture-rate", "240"},
         StringDefault{"menu-font", "Ubuntu Mono"},
     };
 

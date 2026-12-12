@@ -2,8 +2,10 @@
 
 #include <Geode/Geode.hpp>
 #include "trail/TrailTypes.hpp"
+#include <array>
+#include <map>
 #include <optional>
-#include <unordered_set>
+#include <set>
 #include <vector>
 
 namespace hitboxtrail
@@ -16,67 +18,87 @@ namespace hitboxtrail
         Rotation
     };
 
+    enum class CollisionOutcome
+    {
+        Contact,
+        Damage,
+        SlopeDeathRequest
+    };
+
     class CollisionOverlayNode : public cocos2d::CCDrawNode
     {
     public:
         using Polygon = std::vector<cocos2d::CCPoint>;
+        using PlayerTimes = std::array<std::optional<double>, 2>;
         struct Snapshot
         {
             Polygon collision;
-            TrailState visualState;
-            cocos2d::ccColor4F color;
             CollisionKind kind;
-            bool slopeContact = false;
+            TrailState::Click click = TrailState::Click::None;
+            bool fatal = false;
+            bool substepContact = false;
+            PlayerTimes lastSeen{};
         };
         using SnapshotList = std::vector<Snapshot>;
 
         static CollisionOverlayNode *create();
         bool init() override;
-        void update(float dt) override;
+        void draw() override;
 
         void reset();
         void refreshSettings();
         SnapshotList snapshot() const;
         void restoreSnapshot(SnapshotList snapshots);
         void syncWithTrail(GJBaseGameLayer *layer);
+        void finishTick(GJBaseGameLayer *layer);
         void beginLiveFrame(PlayerObject *player);
+        void discardLiveContacts(PlayerObject *player);
         void recordLive(GJBaseGameLayer *layer, PlayerObject *player, GameObject *object);
-        void finishLiveFrame();
-        bool recordFatal(GJBaseGameLayer *layer, PlayerObject *player, GameObject *object);
-        void suppressImmuneSpawnSpike(GameObject *object);
-        void refreshFatalSlope(PlayerObject *player, GameObject *object);
-        void recordBlue(PlayerObject *player, GameObject *object, Polygon polygon);
-        static Polygon blueOverlap(PlayerObject *player, GameObject *object);
-        static Polygon slopeContact(PlayerObject *player, GameObject *object);
+        void recordIgnoredHazard(GJBaseGameLayer *layer, PlayerObject *player);
+        std::optional<Snapshot> captureOverlap(GJBaseGameLayer *layer, PlayerObject *player, GameObject *object) const;
+        std::optional<Snapshot> captureSlopeContact(PlayerObject *player, GameObject *object,
+                                                    std::optional<cocos2d::CCRect> flatFace,
+                                                    std::optional<cocos2d::CCPoint> rotationOrigin,
+                                                    bool damage) const;
+        void recordOutcome(PlayerObject *player, GameObject *object, std::optional<Snapshot> sample,
+                           CollisionOutcome outcome = CollisionOutcome::Contact);
 
     private:
-        struct Highlight
+        struct Highlight : Snapshot
         {
             geode::WeakRef<PlayerObject> player;
             geode::WeakRef<GameObject> object;
-            Polygon collision;
-            TrailState visualState;
-            cocos2d::ccColor4F color;
-            CollisionKind kind;
-            bool slopeContact = false;
+            bool hazardCandidate = false;
         };
 
+        void archive(Highlight const &highlight);
+        void appendHistory(Snapshot snapshot);
+        bool withinTrailWindow(Snapshot const &highlight) const;
+        void updateTrailWindow(GJBaseGameLayer *layer);
         void redraw();
-        bool drawOutlineContact(Polygon const &collision, cocos2d::CCPoint outerStart,
-                                cocos2d::CCPoint outerEnd, cocos2d::CCPoint innerStart,
-                                cocos2d::CCPoint innerEnd, cocos2d::ccColor4F color);
-        bool drawClippedContact(Polygon outline, Polygon const &collision,
-                                cocos2d::ccColor4F color);
-        void drawFlatTriangle(cocos2d::CCPoint a, cocos2d::CCPoint b,
-                              cocos2d::CCPoint c, cocos2d::ccColor4F color);
+        PlayerTimes m_oldestSamples{};
         std::vector<Highlight> m_fatal;
         std::vector<Highlight> m_live;
-        std::vector<Highlight> m_blue;
-        SnapshotList m_carried;
-        std::unordered_set<GameObject *> m_immuneSpawnSpikes;
+        std::map<size_t, Snapshot> m_history;
+        std::set<std::pair<float, size_t>> m_historyByX;
+        size_t m_nextHistoryIndex = 0;
+        float m_maxHistoryWidth = 0.f;
+        bool m_dirty = false;
+        bool m_trimPending = false;
+        std::optional<cocos2d::CCRect> m_visibleRect;
+    };
+
+    struct DamageOverlap
+    {
+        std::optional<CollisionOverlayNode::Snapshot> sample;
+        CollisionOutcome outcome = CollisionOutcome::Damage;
     };
 
     CollisionOverlayNode *getCollisionOverlay(GJBaseGameLayer *layer);
-    GameObject *activeSlopeCollision(PlayerObject *player);
+    bool allowsDamageHighlight(GJBaseGameLayer *layer, PlayerObject *player);
+    void noteDeathRequest(GJBaseGameLayer *layer, PlayerObject *player);
+    GameObject *activeCollisionObject(PlayerObject *player);
+    DamageOverlap captureDamageOverlap(
+        CollisionOverlayNode *overlay, GJBaseGameLayer *layer, PlayerObject *player, GameObject *object);
     inline std::optional<CollisionOverlayNode::SnapshotList> s_collisionCarry;
 }

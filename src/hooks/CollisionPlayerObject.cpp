@@ -9,33 +9,76 @@ using namespace hitboxtrail;
 
 namespace
 {
-    thread_local PlayerObject *s_slopePlayer = nullptr;
-    thread_local GameObject *s_slopeObject = nullptr;
-
-    struct ActiveSlopeScope
+    struct ActiveCollisionScope
     {
-        PlayerObject *previousPlayer = s_slopePlayer;
-        GameObject *previousObject = s_slopeObject;
+        static thread_local ActiveCollisionScope *current;
+        ActiveCollisionScope *previous = current;
+        PlayerObject *player;
+        GameObject *object;
+        CollisionOverlayNode *slopeOverlay = nullptr;
+        std::optional<cocos2d::CCPoint> rotationOrigin;
+        std::optional<cocos2d::CCRect> flatFace;
+        std::optional<CollisionOverlayNode::Snapshot> contact;
+        bool damageReported = false;
 
-        ActiveSlopeScope(PlayerObject *player, GameObject *object)
+        ActiveCollisionScope(PlayerObject *player, GameObject *object)
+            : player(player), object(object)
         {
-            s_slopePlayer = player;
-            s_slopeObject = object;
+            if (auto parent = forPlayer(player))
+                rotationOrigin = parent->rotationOrigin;
+            current = this;
         }
 
-        ~ActiveSlopeScope()
+        ~ActiveCollisionScope()
         {
-            s_slopePlayer = previousPlayer;
-            s_slopeObject = previousObject;
+            current = previous;
+        }
+
+        static ActiveCollisionScope *forPlayer(PlayerObject *player)
+        {
+            for (auto scope = current; scope; scope = scope->previous)
+                if (scope->player == player && scope->object)
+                    return scope;
+            return nullptr;
+        }
+
+        std::optional<CollisionOverlayNode::Snapshot> captureSlopeContact(bool damage) const
+        {
+            return slopeOverlay->captureSlopeContact(player, object, flatFace, rotationOrigin, damage);
+        }
+
+        void recordSlopeOutcome(bool collided, bool damageDetected)
+        {
+            if (!slopeOverlay || damageReported || (!contact && !collided && !damageDetected))
+                return;
+            if (!contact || damageDetected)
+                contact = captureSlopeContact(damageDetected);
+            auto outcome = damageDetected ? CollisionOutcome::Damage : CollisionOutcome::Contact;
+            slopeOverlay->recordOutcome(player, object, std::move(contact), outcome);
         }
     };
+
+    thread_local ActiveCollisionScope *ActiveCollisionScope::current = nullptr;
 }
 
 namespace hitboxtrail
 {
-    GameObject *activeSlopeCollision(PlayerObject *player)
+    GameObject *activeCollisionObject(PlayerObject *player)
     {
-        return player == s_slopePlayer ? s_slopeObject : nullptr;
+        auto scope = ActiveCollisionScope::forPlayer(player);
+        return scope ? scope->object : nullptr;
+    }
+
+    DamageOverlap captureDamageOverlap(
+        CollisionOverlayNode *overlay, GJBaseGameLayer *layer, PlayerObject *player, GameObject *object)
+    {
+        if (auto scope = ActiveCollisionScope::forPlayer(player);
+            scope && scope->object == object && scope->slopeOverlay)
+        {
+            scope->damageReported = true;
+            return {scope->captureSlopeContact(true), CollisionOutcome::SlopeDeathRequest};
+        }
+        return {overlay->captureOverlap(layer, player, object)};
     }
 }
 
@@ -45,40 +88,67 @@ class $modify(CollisionPlayerObject, PlayerObject)
     {
         // The collision response moves the player, so capture the overlap first.
         auto layer = GJBaseGameLayer::get();
-        auto overlay = layer && (this == layer->m_player1 || this == layer->m_player2)
+        auto overlay = layer && !m_isDead && (this == layer->m_player1 || this == layer->m_player2)
                            ? getCollisionOverlay(layer) : nullptr;
-        auto polygon = overlay ? CollisionOverlayNode::blueOverlap(this, object)
-                               : CollisionOverlayNode::Polygon{};
+        auto sample = overlay ? overlay->captureOverlap(layer, this, object) : std::nullopt;
+        ActiveCollisionScope active(this, object);
+        auto hadDamage = m_maybeIsColliding;
         auto collided = PlayerObject::collidedWithObject(dt, object, rect, skipCheck);
-        if (collided && overlay)
-            overlay->recordBlue(this, object, std::move(polygon));
+        auto damageDetected = !hadDamage && m_maybeIsColliding;
+        if (sample && (collided || m_isDead || damageDetected))
+        {
+            auto outcome = damageDetected ? CollisionOutcome::Damage : CollisionOutcome::Contact;
+            overlay->recordOutcome(this, object, std::move(sample), outcome);
+        }
         return collided;
     }
 
     void collidedWithSlopeInternal(float dt, GameObject *object, bool forced)
     {
+        auto layer = GJBaseGameLayer::get();
         // Fatal slope collisions call destroyPlayer with a null object before
         // m_currentSlope is assigned. Preserve the object for that callback.
-        ActiveSlopeScope active(this, object);
+        ActiveCollisionScope active(this, object);
+        if (layer && !m_isDead && (this == layer->m_player1 || this == layer->m_player2))
+            active.slopeOverlay = getCollisionOverlay(layer);
+        auto hadDamage = m_maybeIsColliding;
         PlayerObject::collidedWithSlopeInternal(dt, object, forced);
-        auto layer = GJBaseGameLayer::get();
-        if (layer && (this == layer->m_player1 || this == layer->m_player2))
-            if (auto overlay = getCollisionOverlay(layer))
-                overlay->refreshFatalSlope(this, object);
+        active.recordSlopeOutcome(false, !hadDamage && m_maybeIsColliding);
+    }
+
+    bool collidedWithObjectInternal(float dt, GameObject *object, cocos2d::CCRect rect, bool skipCheck)
+    {
+        auto slope = ActiveCollisionScope::forPlayer(this);
+        if (!slope || !slope->slopeOverlay || slope->object != object)
+            return PlayerObject::collidedWithObjectInternal(dt, object, rect, skipCheck);
+
+        // The slope precheck supplies the actual rectangle for its flat face.
+        ActiveCollisionScope active(this, object);
+        active.slopeOverlay = slope->slopeOverlay;
+        active.flatFace = rect;
+        auto hadDamage = m_maybeIsColliding;
+        auto collided = PlayerObject::collidedWithObjectInternal(dt, object, rect, skipCheck);
+        auto damageDetected = !hadDamage && m_maybeIsColliding;
+        active.recordSlopeOutcome(collided, damageDetected);
+        slope->damageReported |= active.damageReported || damageDetected;
+        return collided;
+    }
+
+    void setPosition(cocos2d::CCPoint const &position)
+    {
+        // Capture the original position when the engine commits a slope snap.
+        if (auto scope = ActiveCollisionScope::forPlayer(this);
+            scope && scope->slopeOverlay && !scope->damageReported && !scope->contact)
+            scope->contact = scope->captureSlopeContact(false);
+        PlayerObject::setPosition(position);
     }
 
     bool handleRotatedCollisionInternal(float dt, GameObject *object, cocos2d::CCRect rect,
                                         bool skipCheck, bool skipPre, bool slope)
     {
-        auto collided = PlayerObject::handleRotatedCollisionInternal(
-            dt, object, rect, skipCheck, skipPre, slope);
-        if (slope && object)
-        {
-            auto layer = GJBaseGameLayer::get();
-            if (layer && (this == layer->m_player1 || this == layer->m_player2))
-                if (auto overlay = getCollisionOverlay(layer))
-                    overlay->refreshFatalSlope(this, object);
-        }
-        return collided;
+        ActiveCollisionScope active(this, object);
+        if (slope)
+            active.rotationOrigin = getPosition();
+        return PlayerObject::handleRotatedCollisionInternal(dt, object, rect, skipCheck, skipPre, slope);
     }
 };

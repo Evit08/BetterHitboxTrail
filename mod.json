@@ -19,11 +19,17 @@
   },
   "id": "evit.better-hitbox-trail",
   "name": "Better Hitbox Trail",
-  "version": "v1.0.3",
+  "version": "v1.0.4",
   "developer": "Evit",
-  "description": "This mod adds customizable hitbox trail settings and a mod menu.",
+  "description": "This mod adds useful hitbox trail features.",
   "links": {
     "source": "https://github.com/Evit08/BetterHitboxTrail"
+  },
+  "dependencies": {
+    "eclipse.eclipse-menu": {
+      "version": ">=v1.10.0",
+      "required": false
+    }
   },
   "tags": [
     "gameplay",
@@ -32,11 +38,12 @@
     "customization"
   ],
   "settings": {
-    "hide-pause-menu-button": {
-      "type": "bool",
-      "name": "Hide Pause Menu Button",
-      "description": "Hides the Better Hitbox Trail button in the pause menu.",
-      "default": false,
+    "open-settings-via": {
+      "type": "string",
+      "name": "Open Settings Via",
+      "description": "Choose how to open the Better Hitbox Trail settings.",
+      "default": "Both",
+      "one-of": ["Keybind", "Pause Menu", "Both"],
       "platforms": ["win", "mac"]
     }
   }

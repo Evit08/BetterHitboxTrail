@@ -18,16 +18,9 @@ namespace hitboxtrail::trailsettings
 
         SharedOpts loadShared()
         {
-            auto onlyClickRelease = loadBool("only-click-release-enabled");
+            auto onlyClickRelease = loadBool("only-click-enabled");
             auto onlyPlayer = loadBool("only-player-enabled");
             return {onlyClickRelease, onlyPlayer};
-        }
-
-        bool betweenVisible()
-        {
-            return loadBool("hitbox-between-frames") &&
-                   (loadBool("color-clicks") ||
-                    loadBool("only-click-release-enabled"));
         }
 
         cocos2d::ccColor4F toColor4F(cocos2d::ccColor3B color)
@@ -64,7 +57,6 @@ namespace hitboxtrail::trailsettings
             s.trailEnabled = loadBool("hitbox-trail-enabled");
             s.onlyClickRelease = shared.onlyClickRelease;
             s.forceSingle = shared.forceSingle;
-            s.showBetweenFrames = loadBool("hitbox-between-frames");
             s.alwaysShow = loadBool("always-show-hitbox-trail");
             s.modDetection = loadBool("mod-detection");
             s.showOnDeath = loadBool("hitbox-trail-on-death");
@@ -72,7 +64,6 @@ namespace hitboxtrail::trailsettings
             s.length = s.noLimit
                            ? std::numeric_limits<size_t>::max()
                            : static_cast<size_t>(loadInt("trail-length"));
-            s.captureRate = utils::numFromString<double>(loadString("trail-capture-rate")).unwrapOr(240.0);
             return s;
         }
 
@@ -89,12 +80,11 @@ namespace hitboxtrail::trailsettings
                 .colorHeld = loadBool("color-when-held"),
                 .fadeWithAge = loadBool("fade-with-age"),
                 .blueClicks = loadBool("blue-hitbox-color-clicks"),
+                .complementaryHighlightColor = loadBool(kComplementaryHighlightColorKey),
                 .fillOn = loadBool("fill-hitbox"),
-                .clickDot = loadBool("click-dot"),
-                .dotCircle = loadBool("click-dot-circle"),
-                .batchLayers = loadBool("batch-layer-overlap"),
+                .lineTrail = loadBool("line-trail"),
+                .globalLayerOrder = loadBool("global-layer-order"),
                 .onlyClickRelease = shared.onlyClickRelease,
-                .showBetweenFrames = betweenVisible(),
                 .clickOnTop = loadBool("click-release-on-top"),
                 .opacity = std::clamp(static_cast<float>(loadDouble("opacity")), 0.f, 1.f),
                 .masterThick = std::clamp(static_cast<float>(loadDouble("thickness")), 0.01f, 2.f),
@@ -103,10 +93,15 @@ namespace hitboxtrail::trailsettings
                 .blueCol = toColor4F(loadColor("blue-hitbox-color")),
                 .circleCol = toColor4F(loadColor("circle-hitbox-color")),
                 .rotCol = toColor4F(loadColor("rotation-hitbox-color")),
+                .fixedHighlightSquareCol = toColor4F(loadColor("fixed-highlight-square-color")),
+                .fixedHighlightBlueCol = toColor4F(loadColor("fixed-highlight-blue-color")),
+                .fixedHighlightCircleCol = toColor4F(loadColor("fixed-highlight-circle-color")),
+                .fixedHighlightRotationCol = toColor4F(loadColor("fixed-highlight-rotation-color")),
+                .fixedHighlightContactCol = toColor4F(loadColor("fixed-highlight-contact-color")),
                 .pressCol = toColor4F(loadColor("click-color")),
                 .releaseCol = toColor4F(loadColor("release-color")),
                 .holdCol = toColor4F(loadColor("hold-color")),
-                .dotCol = toColor4F(loadColor("click-dot-color")),
+                .lineCol = toColor4F(loadColor("line-trail-color")),
             };
             for (auto profile : kThickProfiles)
                 for (size_t mini = 0; mini < 2; ++mini)
@@ -119,6 +114,7 @@ namespace hitboxtrail::trailsettings
                     s.rotThick[index][mini] = loadThick(ThickKind::Rotation, profile, isMini);
                 }
             s.layerOrder = loadLayerOrder();
+            s.fadeDuration = trailfade::durationSeconds(loadDouble("fade-duration"));
             return s;
         }
     }
@@ -167,7 +163,7 @@ namespace hitboxtrail::trailsettings
         case HitboxLayer::Main:
             return "Square Hitbox";
         case HitboxLayer::Blue:
-            return "Blue Hitbox";
+            return "Solid Hitbox";
         }
         return "";
     }
@@ -215,7 +211,9 @@ namespace hitboxtrail::trailsettings
             "click-color", "release-color", "hold-color",
             "square-hitbox-color", "blue-hitbox-color",
             "circle-hitbox-color", "rotation-hitbox-color",
-            "click-dot-color"};
+            "line-trail-color", "fixed-highlight-square-color",
+            "fixed-highlight-blue-color", "fixed-highlight-circle-color",
+            "fixed-highlight-rotation-color", "fixed-highlight-contact-color"};
 
         cocos2d::ccColor3B defaultColor(std::string_view name)
         {
@@ -231,6 +229,16 @@ namespace hitboxtrail::trailsettings
                 return {0, 0, 255};
             if (name == "circle-hitbox-color" || name == "rotation-hitbox-color")
                 return {178, 0, 0};
+            if (name == "fixed-highlight-square-color")
+                return {255, 128, 0};
+            if (name == "fixed-highlight-blue-color")
+                return {255, 255, 0};
+            if (name == "fixed-highlight-circle-color")
+                return {255, 0, 255};
+            if (name == "fixed-highlight-rotation-color")
+                return {128, 0, 255};
+            if (name == "fixed-highlight-contact-color")
+                return {0, 255, 128};
             return {255, 255, 255};
         }
     }
@@ -266,14 +274,17 @@ namespace hitboxtrail::trailsettings
 
     bool loadBool(char const *key)
     {
-        return Mod::get()->getSavedValue<bool>(key, findDefault(kBoolDefaults, key));
+        auto mod = Mod::get();
+        auto fallback = findDefault(kBoolDefaults, key);
+        constexpr auto kPreviousHighlightColorKey = "fixed-highlight-color-enabled";
+        if (std::string_view(key) == kComplementaryHighlightColorKey &&
+            !mod->hasSavedValue(key) && mod->hasSavedValue(kPreviousHighlightColorKey))
+            fallback = !mod->getSavedValue<bool>(kPreviousHighlightColorKey, true);
+        return mod->getSavedValue<bool>(key, fallback);
     }
 
     double loadDouble(char const *key)
     {
-        for (auto const &entry : kThicknessEntries)
-            if (std::string_view(entry.key) == key)
-                return Mod::get()->getSavedValue<double>(key, entry.fallback);
         return Mod::get()->getSavedValue<double>(key, findDefault(kDoubleDefaults, key));
     }
 
@@ -292,6 +303,8 @@ namespace hitboxtrail::trailsettings
     {
         auto mod = Mod::get();
 
+        // Resolve the previous highlight mode before resetting its replacement.
+        loadBool(kComplementaryHighlightColorKey);
         for (auto const &entry : kBoolDefaults)
             mod->setSavedValue<bool>(entry.key, entry.value);
         for (auto const &entry : kIntDefaults)
@@ -303,7 +316,7 @@ namespace hitboxtrail::trailsettings
         for (auto const &entry : kThicknessEntries)
             mod->setSavedValue<double>(entry.key, entry.fallback);
 #ifndef GEODE_IS_MOBILE
-        mod->setSettingValue<bool>("hide-pause-menu-button", false);
+        mod->setSettingValue<std::string>(kOpenSettingsViaKey, kDefaultOpenSettingsVia);
 #endif
 
         saveOpenMenuKey(kDefaultOpenMenuKey);

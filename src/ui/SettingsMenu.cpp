@@ -215,12 +215,14 @@ namespace hitboxtrail
                     mod->setSavedValue<bool>("only-player-enabled", onlyPlayer);
                     changed = true;
                 }
-                checkbox("Only Click and Release", "only-click-release-enabled");
+                checkbox("Only Click", "only-click-enabled");
                 ImGui::Separator();
 
                 // The rows are listed in layer order: the top row is drawn on top of the others.
                 auto order = trailsettings::loadLayerOrder();
                 constexpr int kLast = static_cast<int>(kHitboxLayerCount) - 1;
+                int moveFrom = -1;
+                int moveTo = -1;
                 auto enabledKeyOf = [](HitboxLayer layer) -> char const* {
                     switch (layer) {
                     case HitboxLayer::Main: return "square-hitbox-enabled";
@@ -239,23 +241,61 @@ namespace hitboxtrail
                     }
                     return "";
                 };
+                // A plain click toggles the hitbox; pressing and dragging the row reorders it.
+                static bool s_rowDragged = false;
+                auto rowStartY = ImGui::GetCursorScreenPos().y;
+                auto rowStep = ImGui::GetFrameHeightWithSpacing();
                 for (int pos = kLast; pos >= 0; --pos) {
                     auto label = trailsettings::layerLabel(order[pos]);
                     auto enabledKey = enabledKeyOf(order[pos]);
                     ImGui::PushID(enabledKey);
                     bool value = trailsettings::loadBool(enabledKey);
                     bool pressed = ImGui::Checkbox(label, &value);
+                    bool active = ImGui::IsItemActive();
+                    auto itemMin = ImGui::GetItemRectMin();
+                    auto itemMax = ImGui::GetItemRectMax();
+                    auto labelMin = ImVec2(itemMin.x + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x,
+                                           itemMin.y);
+                    if (ImGui::IsMouseHoveringRect(labelMin, itemMax))
+                        ImGui::SetTooltip("Drag the hitbox to change the Layer Order");
                     ImGui::SameLine();
                     colorEdit("##color", colorKeyOf(order[pos]));
-                    if (pressed) {
+                    if (active && ImGui::IsMouseDragging(0, 5.f))
+                        s_rowDragged = true;
+                    if (active && s_rowDragged) {
+                        // The row follows the mouse: find which list slot the cursor is in.
+                        auto slot = static_cast<int>(std::floor((ImGui::GetMousePos().y - rowStartY) / rowStep));
+                        slot = std::clamp(slot, 0, kLast);
+                        int target = kLast - slot; // top slot = top layer
+                        if (target != pos) {
+                            moveFrom = pos;
+                            moveTo = target;
+                        }
+                    }
+                    // Releasing after a drag must not flip the checkbox.
+                    if (pressed && !s_rowDragged) {
                         mod->setSavedValue<bool>(enabledKey, value);
                         changed = true;
                     }
                     ImGui::PopID();
                 }
-                checkbox("Batch Layer Overlap", "batch-layer-overlap");
+                if (!ImGui::IsMouseDown(0)) s_rowDragged = false;
+                if (moveFrom >= 0) {
+                    auto moved = order[moveFrom];
+                    if (moveTo > moveFrom)
+                        for (int i = moveFrom; i < moveTo; ++i) order[i] = order[i + 1];
+                    else
+                        for (int i = moveFrom; i > moveTo; --i) order[i] = order[i - 1];
+                    order[moveTo] = moved;
+                    trailsettings::saveLayerOrder(order);
+                    changed = true;
+                }
+                checkbox("Global Layer Order", "global-layer-order");
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Draws hitboxes in layer order across the whole trail.");
                 ImGui::Separator();
 
+                bool lineTrail = trailsettings::loadBool("line-trail");
                 bool noLimit = trailsettings::loadBool("trail-no-limit");
                 auto length = static_cast<int>(trailsettings::loadInt("trail-length"));
                 ImGui::BeginDisabled(noLimit);
@@ -265,12 +305,20 @@ namespace hitboxtrail
                 }
                 ImGui::EndDisabled();
                 ImGui::SameLine();
-                checkbox("Unlimited", "trail-no-limit");
+                if (ImGui::Checkbox("Unlimited", &noLimit)) {
+                    mod->setSavedValue<bool>("trail-no-limit", noLimit);
+                    changed = true;
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Uses camera culling during gameplay. "
+                                      "The full trail is shown when you enter the editor.");
+                ImGui::BeginDisabled(lineTrail);
                 auto opacity = static_cast<float>(trailsettings::loadDouble("opacity")) * 100.f;
                 if (ImGui::InputFloat("Opacity", &opacity, 1.f, 10.f, "%.0f%%")) {
                     mod->setSavedValue<double>("opacity", static_cast<double>(std::clamp(opacity, 0.f, 100.f)) / 100.0);
                     changed = true;
                 }
+                ImGui::EndDisabled();
                 auto thickness = static_cast<float>(trailsettings::loadDouble("thickness")) * 100.f;
                 if (ImGui::InputFloat("Thickness", &thickness, 1.f, 10.f, "%.0f%%")) {
                     mod->setSavedValue<double>("thickness", static_cast<double>(std::clamp(thickness, 1.f, 200.f)) / 100.0);
@@ -281,6 +329,9 @@ namespace hitboxtrail
                 ImGui::Separator();
 
                 checkbox("Color Clicks", "color-clicks");
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Colors hitboxes on press and release. "
+                                      "For sub-tick inputs, adds a hitbox at the input position.");
                 ImGui::SameLine();
                 colorEdit("##click", "click-color");
                 ImGui::SameLine();
@@ -290,33 +341,70 @@ namespace hitboxtrail
                 checkbox("Color when Held", "color-when-held");
                 ImGui::SameLine();
                 colorEdit("##hold", "hold-color");
-                checkbox("Click Dot", "click-dot");
-                ImGui::SameLine();
-                colorEdit("##dot", "click-dot-color");
-                ImGui::SameLine(0.f, 30.f * scale);
-                ImGui::BeginDisabled(!trailsettings::loadBool("click-dot"));
-                bool dotCircle = trailsettings::loadBool("click-dot-circle");
-                bool dotRect = !dotCircle;
-                if (ImGui::Checkbox("Circle", &dotCircle)) {
-                    mod->setSavedValue<bool>("click-dot-circle", true);
-                    changed = true;
-                }
-                ImGui::SameLine();
-                if (ImGui::Checkbox("Rect", &dotRect)) {
-                    mod->setSavedValue<bool>("click-dot-circle", false);
-                    changed = true;
-                }
-                ImGui::EndDisabled();
                 ImGui::Separator();
 
+                ImGui::BeginDisabled(lineTrail);
                 checkbox("Fill Hitbox", "fill-hitbox");
                 ImGui::SameLine();
                 auto fillOpacity = static_cast<float>(trailsettings::loadDouble("fill-opacity")) * 100.f;
-                if (ImGui::InputFloat("Opacity##fill", &fillOpacity, 1.f, 10.f, "%.0f%%")) {
+                auto const& style = ImGui::GetStyle();
+                auto stepButtonsWidth = 2.f * (ImGui::GetFrameHeight() + style.ItemInnerSpacing.x);
+                ImGui::SetNextItemWidth(std::ceil(ImGui::CalcTextSize("100%").x + 2.f * style.FramePadding.x +
+                                                  stepButtonsWidth + 6.f * scale));
+                if (ImGui::InputFloat("Fill Opacity", &fillOpacity, 1.f, 10.f, "%.0f%%")) {
                     mod->setSavedValue<double>("fill-opacity", static_cast<double>(std::clamp(fillOpacity, 0.f, 100.f)) / 100.0);
                     changed = true;
                 }
                 checkbox("Fade with Age", "fade-with-age");
+                ImGui::SameLine();
+                int fadeTimeMs = static_cast<int>(std::lround(
+                    trailfade::durationSeconds(trailsettings::loadDouble("fade-duration")) * 1000.0));
+                constexpr int minFadeTimeMs = static_cast<int>(trailfade::kMinDuration * 1000.0);
+                constexpr int maxFadeTimeMs = static_cast<int>(trailfade::kMaxDuration * 1000.0);
+                auto fadePadding = ImVec2(2.f * scale, style.FramePadding.y);
+                auto inputWidth = std::ceil(ImGui::CalcTextSize("60000").x + 2.f * fadePadding.x + scale);
+                auto unitWidth = ImGui::CalcTextSize("ms").x + fadePadding.x;
+                auto frameStart = ImGui::GetCursorScreenPos();
+                auto frameHeight = ImGui::GetFrameHeight();
+                auto frameEnd = ImVec2(frameStart.x + inputWidth + unitWidth, frameStart.y + frameHeight);
+                auto drawList = ImGui::GetWindowDrawList();
+                // Share one frame while keeping the unit outside the editable area.
+                drawList->AddRectFilled(frameStart, frameEnd, ImGui::GetColorU32(ImGuiCol_FrameBg), style.FrameRounding);
+                if (style.FrameBorderSize > 0.f)
+                    drawList->AddRect(frameStart, frameEnd, ImGui::GetColorU32(ImGuiCol_Border), style.FrameRounding, 0, style.FrameBorderSize);
+                ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, fadePadding);
+                ImGui::SetNextItemWidth(inputWidth);
+                bool fadeTimeChanged = ImGui::InputInt("##fade-time", &fadeTimeMs, 0, 0);
+                ImGui::PopStyleVar(2);
+                ImGui::PopStyleColor();
+                if (fadeTimeChanged) {
+                    mod->setSavedValue<double>("fade-duration", std::clamp(fadeTimeMs, minFadeTimeMs, maxFadeTimeMs) / 1000.0);
+                    changed = true;
+                }
+                drawList->AddText(ImVec2(frameStart.x + inputWidth, frameStart.y + style.FramePadding.y),
+                                  ImGui::GetColorU32(ImGuiCol_TextDisabled), "ms");
+                ImGui::SameLine(0.f, 0.f);
+                ImGui::Dummy(ImVec2(unitWidth, frameHeight));
+                ImGui::SameLine(0.f, style.ItemInnerSpacing.x);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted("Fade Time");
+                ImGui::EndDisabled();
+
+                checkbox("Line Trail", "line-trail");
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Shows the hitbox trail as a line and clicks as dots.");
+                ImGui::SameLine();
+                colorEdit("##line-trail", "line-trail-color");
+                ImGui::Separator();
+
+                checkbox("Highlight Collisions", "highlight-collisions");
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Highlights death contacts, including deaths prevented by Noclip.");
+                checkbox("Highlight Contacts", "highlight-contacts");
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Highlights non-lethal contacts (e.g., orbs, portals, triggers, slopes).");
                 if (changed) applySettings();
                 ImGui::PopItemWidth();
                 ImGui::End(); });
@@ -339,6 +427,7 @@ class $modify(OpenKeyDispatcher, CCKeyboardDispatcher)
                 return true;
             }
             if (key == hitboxtrail::trailsettings::loadOpenMenuKey() &&
+                Mod::get()->getSettingValue<std::string_view>(hitboxtrail::trailsettings::kOpenSettingsViaKey) != "Pause Menu" &&
                 !CCIMEDispatcher::sharedDispatcher()->hasDelegate() &&
                 !ImGui::GetIO().WantTextInput)
             {

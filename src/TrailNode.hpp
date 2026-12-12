@@ -4,6 +4,7 @@
 #include "trail/TrailCapture.hpp"
 #include "trail/TrailRenderer.hpp"
 #include "trail/TrailSettings.hpp"
+#include <array>
 
 namespace hitboxtrail
 {
@@ -13,30 +14,44 @@ namespace hitboxtrail
         static TrailNode *create();
         bool init() override;
 
-        void setAttached(bool value);
         void resetTrails();
-        void setLastTickDt(float dt);
-        void capture(GJBaseGameLayer *layer);
+        bool capture(GJBaseGameLayer *layer, double stepSeconds);
         void refreshDrawing(GJBaseGameLayer *layer);
+        void refreshModVisibility(GJBaseGameLayer *layer);
         void invalidateRenderSettings();
-        void captureButtonEdge(bool isPlayer1, PlayerObject *player1, PlayerObject *player2);
-        std::optional<TrailState> latestState(GJBaseGameLayer *layer, PlayerObject *player) const;
-        bool hasVisibleTrail() { return isVisible() && m_nBufferCount > 0; }
-        void copyFrom(TrailNode *other) { m_capture = other->m_capture; setAttached(true); drawTrail(nullptr); }
+        void captureButtonEdge(bool isPlayer1, PlayerObject *player1, PlayerObject *player2,
+                               double gameTime,
+                               TrailState::Click buttonEdge = TrailState::Click::None);
+        std::optional<TrailState::Click> latestClick(GJBaseGameLayer *layer, PlayerObject *player) const;
+        std::array<std::optional<double>, 2> oldestLimitedSampleTimes();
+        double captureTimeAt(double gameTime) const { return m_capture.timeAt(gameTime); }
+        void copyFrom(TrailNode *other)
+        {
+            m_capture = other->m_capture;
+            invalidateRenderSettings();
+            setVisible(true);
+            m_viewingCarriedTrail = true;
+            refreshDrawing(nullptr);
+        }
 
     private:
         static std::optional<cocos2d::CCRect> visibleRect(GJBaseGameLayer *layer);
-        void drawTrail(GJBaseGameLayer *layer);
-        bool shouldShowWhileAlive(GJBaseGameLayer *layer);
+        void setDrawing(GJBaseGameLayer *layer, bool show);
+        void drawLineTrail(trailcapture::LineTrail const &trail, size_t length,
+                           std::optional<cocos2d::CCRect> const &visible, float thickness, cocos2d::ccColor4F color,
+                           std::span<cocos2d::CCPoint const> releaseCenters);
+        bool shouldShowTrail();
         void drawFlatTriangle(cocos2d::CCPoint const &a, cocos2d::CCPoint const &b,
                               cocos2d::CCPoint const &c, cocos2d::ccColor4F color);
 
         trailcapture::TrailCapture m_capture;
         trailsettings::TrailSettings m_settings;
         trailrenderer::TrailRenderer m_renderer;
+        bool m_showingTrail = false;
+        bool m_viewingCarriedTrail = false;
         bool m_wasDead = false;
         bool m_recordedDeathFrame = false;
-        int m_megaHackIgnoreFrames = 0;
+        std::optional<double> m_lastLineTickTime;
     };
 
     inline geode::Ref<TrailNode> s_carry;

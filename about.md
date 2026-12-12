@@ -1,27 +1,21 @@
 # Better Hitbox Trail
 
-This mod adds customizable hitbox trail settings.
-
-## Usage
+This mod adds useful hitbox trail features.
 
 Press H or pause menu button to open the menu.
 
 ## Features
 
-You can display different types of hitboxes.
+- Toggle and reorder the Square, Solid, Circle, and Rotation hitbox layers.
 
-All popup settings take effect immediately.
+- Shows hitboxes for actual sub-tick click timings when using CBF/CBS.
 
-Shows hitboxes for actual sub-tick click timings under CBF/CBS.
+- Highlight Collision lets you see where you died (even with Noclip).
 
-Automatically displays hitbox trails when Show Hitbox is enabled in other mod menus (QOLMod, MegaHack, Eclipse).
+- Recolor hitboxes, adjust thickness and opacity, and customize the look with Visuals settings like Fill Hitbox, Fade with Age, and Line Trail.
 
-See exactly where collisions occur with collision overlap.
+- Automatically displays hitbox trails when Show Hitbox is enabled in other mod menus(QOLMod, MegaHack, Eclipse) and adjusts the trail TPS based on the detected game TPS.
 
 ## Notes
 
-**Please turn off any built-in Hitbox Trail feature in other mod menus to prevent overlap.**
-
-If you also use MegaHack, turn off **Player** under MegaHack's Show Hitboxes sub-settings.
-
-Eclipse and QOLMod both show the player hitbox whenever their Show Hitboxes setting is enabled, and there's no way to turn off just that part.
+Please turn off any built-in Hitbox Trail feature in other mod menus to prevent overlapping trails.

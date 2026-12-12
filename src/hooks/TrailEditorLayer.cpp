@@ -9,9 +9,13 @@ using namespace geode::prelude;
 using namespace hitboxtrail;
 
 
-//Adapted from thesillydoggo.qolmod
 class $modify(TrailEditorLayer, LevelEditorLayer)
 {
+    static void onModify(auto &self)
+    {
+        (void)self.setHookPriorityPre("LevelEditorLayer::playerTookDamage", Priority::VeryEarlyPre);
+    }
+
     void updateEditor(float dt)
     {
         LevelEditorLayer::updateEditor(dt);
@@ -46,26 +50,43 @@ class $modify(TrailEditorLayer, LevelEditorLayer)
     {
         // Unlike PlayLayer::destroyPlayer, the editor damage callback has no
         // object argument. Its collision lists hold the nearby candidates.
-        if (auto overlay = getCollisionOverlay(this); overlay && player)
+        auto overlay = player && !player->m_isDead && (player == m_player1 || player == m_player2)
+                           ? getCollisionOverlay(this) : nullptr;
+        GameObject *source = nullptr;
+        std::optional<CollisionOverlayNode::Snapshot> sample;
+        if (overlay)
         {
-            if (auto slope = activeSlopeCollision(player))
+            source = activeCollisionObject(player);
+            if (source)
+                sample = captureDamageOverlap(overlay, this, player, source).sample;
+            else
             {
-                overlay->recordFatal(this, player, slope);
-                LevelEditorLayer::playerTookDamage(player);
-                return;
+                auto findOverlap = [this, overlay, player, &source, &sample](auto const &objects, int count)
+                {
+                    auto size = std::min(objects.size(), static_cast<size_t>(std::max(count, 0)));
+                    for (size_t i = 0; i < size; ++i)
+                    {
+                        auto *object = objects[i];
+                        sample = overlay->captureOverlap(this, player, object);
+                        if (sample)
+                        {
+                            source = object;
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                if (!findOverlap(m_hazardCollisionObjects, m_hazardCollisionObjectsCount) &&
+                    !findOverlap(m_solidCollisionObjects, m_solidCollisionObjectsCount))
+                {
+                    source = player->m_collidedObject;
+                    sample = overlay->captureOverlap(this, player, source);
+                }
             }
-            auto recordFirstOverlap = [this, overlay, player](auto const &objects)
-            {
-                for (auto *object : objects)
-                    if (overlay->recordFatal(this, player, object))
-                        return true;
-                return false;
-            };
-            if (!recordFirstOverlap(m_hazardCollisionObjects) &&
-                !recordFirstOverlap(m_solidCollisionObjects))
-                overlay->recordFatal(this, player, player->m_collidedObject);
         }
         LevelEditorLayer::playerTookDamage(player);
+        if (overlay)
+            overlay->recordOutcome(player, source, std::move(sample), CollisionOutcome::Damage);
     }
     void onPlaytest()
     {
@@ -74,5 +95,27 @@ class $modify(TrailEditorLayer, LevelEditorLayer)
             trail->resetTrails();
         if (auto overlay = getCollisionOverlay(this))
             overlay->reset();
+    }
+
+    void onPausePlaytest()
+    {
+        LevelEditorLayer::onPausePlaytest();
+        if (auto trail = getTrail(this))
+            trail->refreshDrawing(this);
+    }
+
+    void onStopPlaytest()
+    {
+        LevelEditorLayer::onStopPlaytest();
+        // Culling only omitted vertices; the captured history is still intact.
+        if (auto trail = getTrail(this))
+            trail->refreshDrawing(this);
+    }
+
+    void onResumePlaytest()
+    {
+        LevelEditorLayer::onResumePlaytest();
+        if (auto trail = getTrail(this))
+            trail->refreshDrawing(this);
     }
 };

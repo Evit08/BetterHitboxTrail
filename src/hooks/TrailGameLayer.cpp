@@ -3,18 +3,50 @@
 #include "../CollisionOverlay.hpp"
 #include "../TrailNode.hpp"
 #include <algorithm>
+#include <utility>
 
 using namespace geode::prelude;
 using namespace hitboxtrail;
 
+namespace
+{
+    bool touchingMultiActivateOrb(PlayerObject *player)
+    {
+        if (!player || !player->m_touchingRings)
+            return false;
+        auto rings = player->m_touchingRings;
+        for (unsigned int i = 0; i < rings->count(); ++i)
+        {
+            auto ring = typeinfo_cast<RingObject *>(rings->objectAtIndex(i));
+            if (ring && ring->m_isMultiActivate)
+                return true;
+        }
+        return false;
+    }
+}
+
 class $modify(TrailGameLayer, GJBaseGameLayer)
 {
+    struct CollisionPass
+    {
+        PlayerObject *player;
+        bool allowDamageHighlights;
+        bool collectedObjects = false;
+        bool deathRequested = false;
+    };
+
     struct Fields
     {
         TrailNode *trail = nullptr;
-        CollisionOverlayNode *collisionOverlay = nullptr;
+        Ref<CollisionOverlayNode> collisionOverlay;
         bool reachedTickEnd = false;
+        CollisionPass *collisionPass = nullptr;
     };
+
+    static void onModify(auto &self)
+    {
+        (void)self.setHookPriorityPre("GJBaseGameLayer::checkCollisions", Priority::EarlyPre);
+    }
 
     bool init()
     {
@@ -39,36 +71,61 @@ class $modify(TrailGameLayer, GJBaseGameLayer)
     // Capture the exact click point of the CBF.
     void handleButton(bool down, int button, bool isPlayer1)
     {
+        auto jump = button == static_cast<int>(PlayerButton::Jump);
+        auto targetPlayer1 = isPlayer1 || !m_gameState.m_isDualMode;
+        auto target = targetPlayer1 ? m_player1 : m_player2;
+        auto onMultiActivateOrb = jump && touchingMultiActivateOrb(target);
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
-        if (m_fields->trail && button == static_cast<int>(PlayerButton::Jump))
+        if (m_fields->trail && jump)
         {
-            m_fields->trail->captureButtonEdge(isPlayer1, m_player1, m_player2);
+            auto orbAfter = touchingMultiActivateOrb(target);
+            auto buttonEdge = onMultiActivateOrb || orbAfter
+                                  ? (down ? TrailState::Click::Press : TrailState::Click::Release)
+                                  : TrailState::Click::None;
+            // In single-player mode, P2 keybinds still change player 1's jump state.
+            m_fields->trail->captureButtonEdge(targetPlayer1, m_player1, m_player2, m_gameState.m_totalTime, buttonEdge);
             if (m_gameState.m_isDualMode)
-                m_fields->trail->captureButtonEdge(!isPlayer1, m_player1, m_player2);
+                m_fields->trail->captureButtonEdge(!isPlayer1, m_player1, m_player2, m_gameState.m_totalTime);
         }
-    }
-    float getModifiedDelta(float dt)
-    {
-        auto modified = GJBaseGameLayer::getModifiedDelta(dt);
-        if (m_fields->trail)
-            m_fields->trail->setLastTickDt(modified);
-        return modified;
     }
     int checkCollisions(PlayerObject *player, float dt, bool ignoreDamage)
     {
-        auto overlay = m_fields->collisionOverlay;
+        auto realPlayer = player && !player->m_isDead && (player == m_player1 || player == m_player2);
+        auto overlay = realPlayer ? m_fields->collisionOverlay.data() : nullptr;
+        // The editor can disable damage while still running a real playtest.
+        auto editorPlaytest = m_isEditor && m_playbackMode == PlaybackMode::Playing;
+        CollisionPass pass{overlay ? player : nullptr, !ignoreDamage || editorPlaytest};
+        auto previous = std::exchange(m_fields->collisionPass, &pass);
         if (overlay)
             overlay->beginLiveFrame(player);
+
         auto result = GJBaseGameLayer::checkCollisions(player, dt, ignoreDamage);
-        if (overlay)
-            overlay->finishLiveFrame();
+
+        // The game's lethal hit result is independent of the death callback.
+        // Bounds checks can return it before replacing the previous hazard list.
+        auto checkHazardResult = overlay && pass.allowDamageHighlights && result == 1 &&
+                                 pass.collectedObjects && !player->m_isDead;
+        if (checkHazardResult)
+            overlay->recordIgnoredHazard(this, player);
+        // Noclip can consume destroyPlayer without setting m_isDead.
+        auto lethal = overlay && (pass.deathRequested || player->m_isDead ||
+                                  (pass.allowDamageHighlights && result == 1));
+        if (lethal)
+            overlay->discardLiveContacts(player);
+        m_fields->collisionPass = previous;
         return result;
     }
     void collisionCheckObjects(PlayerObject *player, std::vector<GameObject *> *objects,
                                int objectCount, float dt)
     {
-        // Capture the intersection before GD's collision response moves the player.
-        if (auto overlay = m_fields->collisionOverlay; overlay && objects && player)
+        auto pass = m_fields->collisionPass;
+        if (pass && pass->player && pass->player == player)
+            pass->collectedObjects = true;
+
+        // Sample contacts before the response moves the player, including damage-ignored substeps.
+        if (auto overlay = m_fields->collisionOverlay.data(); overlay && objects && player &&
+            (player == m_player1 || player == m_player2) &&
+            (!pass || pass->player == player))
         {
             auto count = std::min(objects->size(), static_cast<size_t>(std::max(objectCount, 0)));
             for (size_t i = 0; i < count; ++i)
@@ -91,9 +148,8 @@ class $modify(TrailGameLayer, GJBaseGameLayer)
                 if (m_player2 && m_player2->m_isDead)
                     m_fields->collisionOverlay->beginLiveFrame(m_player2);
             }
-            m_fields->trail->capture(this);
-            if (m_fields->collisionOverlay)
-                m_fields->collisionOverlay->syncWithTrail(this);
+            if (m_fields->trail->capture(this, 0.0) && m_fields->collisionOverlay)
+                m_fields->collisionOverlay->finishTick(this);
             return;
         }
         m_fields->reachedTickEnd = true;
@@ -104,12 +160,11 @@ class $modify(TrailGameLayer, GJBaseGameLayer)
         if (m_fields->reachedTickEnd && m_fields->trail)
         {
             m_fields->reachedTickEnd = false;
-            m_fields->trail->capture(this);
-            if (m_fields->collisionOverlay)
-                m_fields->collisionOverlay->syncWithTrail(this);
+            // GD passes camera delta in 60 Hz units; m_totalTime uses seconds.
+            if (m_fields->trail->capture(this, static_cast<double>(dt) / 60.0) && m_fields->collisionOverlay)
+                m_fields->collisionOverlay->finishTick(this);
         }
     }
-    // Adapted from thesillydoggo.qolmod
     void resetLevelVariables()
     {
         GJBaseGameLayer::resetLevelVariables();
@@ -133,7 +188,7 @@ class $modify(TrailGameLayer, GJBaseGameLayer)
         m_fields->trail->removeFromParentAndCleanup(false);
         gameplayParent->addChild(m_fields->trail, m_debugDrawNode->getZOrder() - 1);
         m_fields->trail->release();
-        m_fields->trail->setAttached(true);
+        m_fields->trail->setVisible(true);
     }
 
     void attachCollisionOverlay()
@@ -150,10 +205,8 @@ class $modify(TrailGameLayer, GJBaseGameLayer)
                 m_fields->collisionOverlay->setZOrder(overlayZ);
             return;
         }
-        m_fields->collisionOverlay->retain();
         m_fields->collisionOverlay->removeFromParentAndCleanup(false);
         gameplayParent->addChild(m_fields->collisionOverlay, overlayZ);
-        m_fields->collisionOverlay->release();
     }
 };
 
@@ -183,5 +236,18 @@ namespace hitboxtrail
         if (!layer)
             return nullptr;
         return base_cast<TrailGameLayer *>(layer)->m_fields->collisionOverlay;
+    }
+
+    bool allowsDamageHighlight(GJBaseGameLayer *layer, PlayerObject *player)
+    {
+        auto pass = layer ? base_cast<TrailGameLayer *>(layer)->m_fields->collisionPass : nullptr;
+        return !pass || pass->player != player || pass->allowDamageHighlights;
+    }
+
+    void noteDeathRequest(GJBaseGameLayer *layer, PlayerObject *player)
+    {
+        auto pass = base_cast<TrailGameLayer *>(layer)->m_fields->collisionPass;
+        if (pass && pass->player == player)
+            pass->deathRequested = true;
     }
 }

@@ -1,3 +1,13 @@
+## v1.0.4
+
+- Various bug fixes
+
+- Changed Collision Overlap to Highlight Collision; highlighted areas no longer disappear
+
+- Added Highlight Contacts
+
+- Added Line Trail, which shows the hitbox trail as a line and clicks as dots.
+
 ## v1.0.3
 
 - Ported to 2.2091
@@ -6,9 +16,9 @@
 
 - add pause button menu
 
-- New feature Click Dot
+- Added Click Dot
 
-- New feature Collision Overlap
+- Added Collision Overlap
 
 ## v1.0.2
 
