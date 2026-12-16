@@ -1,8 +1,8 @@
 #include "TrailNode.hpp"
+#include "trail/LineStroke.hpp"
 #include "ModDetection.hpp"
 #include "TpsSync.hpp"
 #include <algorithm>
-#include <cstdlib>
 
 using namespace geode::prelude;
 
@@ -25,6 +25,12 @@ namespace hitboxtrail
         if (!CCDrawNode::init())
             return false;
         setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
+#ifdef GEODE_IS_ANDROID
+        // The notification centre allows one callback per target and event.
+        auto notifications = CCNotificationCenter::sharedNotificationCenter();
+        notifications->removeObserver(this, EVENT_COME_TO_FOREGROUND);
+        notifications->addObserver(this, callfuncO_selector(TrailNode::restoreBuffers), EVENT_COME_TO_FOREGROUND, nullptr);
+#endif
         setVisible(false);
         invalidateRenderSettings();
         return true;
@@ -34,22 +40,11 @@ namespace hitboxtrail
     {
         m_capture.reset();
         m_viewingCarriedTrail = false;
-        m_wasDead = false;
         m_recordedDeathFrame = false;
         m_lastLineTickTime.reset();
         ModDetection::refresh();
         setDrawing(nullptr, false);
-        constexpr unsigned int kInitialCapacity = 512; // reset buffer
-        if (m_uBufferCapacity > kInitialCapacity)
-        {
-            auto buffer = static_cast<cocos2d::ccV2F_C4B_T2F *>(
-                std::realloc(m_pBuffer, kInitialCapacity * sizeof(cocos2d::ccV2F_C4B_T2F)));
-            if (buffer)
-            {
-                m_pBuffer = buffer;
-                m_uBufferCapacity = kInitialCapacity;
-            }
-        }
+        m_mesh = {};
     }
 
     bool TrailNode::capture(GJBaseGameLayer *layer, double stepSeconds)
@@ -90,7 +85,6 @@ namespace hitboxtrail
         if (p1Dead || p2Dead)
         {
             // Save the final position once, then keep that frozen trail visible after death.
-            m_wasDead = true;
             m_capture.record(layer->m_player1, m_capture.player1(), captureSettings, {.allowDead = true});
             if (layer->m_player2 && layer->m_player2->isRunning())
                 m_capture.record(layer->m_player2, m_capture.player2(), captureSettings, {.allowDead = true});
@@ -101,7 +95,6 @@ namespace hitboxtrail
             return true;
         }
 
-        m_wasDead = false;
         m_recordedDeathFrame = false;
 
         if (captureSettings.onlyClickRelease)
@@ -123,10 +116,10 @@ namespace hitboxtrail
         else
         {
             m_capture.recordTimedTick(layer->m_player1, m_capture.player1(), captureRate,
-                                      gameTime, stepSeconds);
+                                      gameTime, stepSeconds, captureSettings.forceSingle);
             if (layer->m_player2 && layer->m_player2->isRunning())
                 m_capture.recordTimedTick(layer->m_player2, m_capture.player2(), captureRate,
-                                          gameTime, stepSeconds);
+                                          gameTime, stepSeconds, captureSettings.forceSingle);
         }
 
         m_capture.trimToMax(length);
@@ -154,7 +147,7 @@ namespace hitboxtrail
     {
         auto const &settings = m_settings.cachedCaptureSettings();
         if (!settings.trailEnabled || !settings.modDetection || settings.alwaysShow ||
-            (m_wasDead && settings.showOnDeath) || m_viewingCarriedTrail ||
+            (m_recordedDeathFrame && settings.showOnDeath) || m_viewingCarriedTrail ||
             (!m_capture.lineTrails() && m_capture.player1().states.empty() && m_capture.player2().states.empty()))
             return;
 
@@ -193,7 +186,10 @@ namespace hitboxtrail
                                                          : nullptr;
         if (!trail || trail->states.empty())
             return std::nullopt;
-        return trail->states.back().click;
+        auto const &states = trail->states;
+        if (states.back().followsClick && states.size() > 1)
+            return states[states.size() - 2].click;
+        return states.back().click;
     }
 
     std::array<std::optional<double>, 2> TrailNode::oldestLimitedSampleTimes()
@@ -228,7 +224,8 @@ namespace hitboxtrail
     void TrailNode::setDrawing(GJBaseGameLayer *layer, bool show)
     {
         m_showingTrail = show;
-        clear();
+        m_mesh.clear();
+        m_meshBuffer.invalidate();
         if (!show)
             return;
 
@@ -248,9 +245,8 @@ namespace hitboxtrail
             for (auto const &trail : *lines)
                 drawLineTrail(trail, length, visible, settings.masterThick, settings.lineCol, releaseCenters);
         }
-        m_renderer.drawTrail(player1, player2, settings, visible, now,
-                             [this](auto a, auto b, auto c, auto col)
-                             { drawFlatTriangle(a, b, c, col); }, length);
+        // In Line Trail mode this appends the click markers over both players' strokes.
+        m_renderer.drawTrail(player1, player2, settings, visible, now, m_mesh, length);
     }
 
     void TrailNode::drawLineTrail(trailcapture::LineTrail const &trail, size_t length,
@@ -259,65 +255,56 @@ namespace hitboxtrail
     {
         using trailrenderer::TrailRenderer;
         auto radius = thickness * 0.75f;
-        // Include the stroke radius so the rounded ends stay outside the hole.
-        auto cutoutRadius = thickness * (TrailRenderer::kLineMarkerRadius - TrailRenderer::kReleaseThickness) + radius;
-        std::vector<std::pair<double, double>> cuts;
-        auto start = trail.size() - std::min(trail.size(), length);
+        auto borderMidpoint = thickness * (TrailRenderer::kLineMarkerRadius - TrailRenderer::kReleaseThickness * 0.5f);
+        trailgeometry::LineStroke stroke(m_mesh, radius, color, releaseCenters, borderMidpoint);
+        auto start = static_cast<size_t>(trailWindowStart(trail, length) - trail.begin());
         for (size_t i = start + 1; i < trail.size(); ++i)
         {
-            auto const &from = trail[i - 1];
-            auto const &to = trail[i];
-            if (!from || !to || (from->x == to->x && from->y == to->y))
+            auto const &from = trail[i - 1].position;
+            auto const &to = trail[i].position;
+            if (!from || !to)
+            {
+                stroke.finish();
+                continue;
+            }
+            if (from->x == to->x && from->y == to->y)
                 continue;
             if (visible && (std::max(from->x, to->x) + radius < visible->getMinX() ||
                             std::min(from->x, to->x) - radius > visible->getMaxX() ||
                             std::max(from->y, to->y) + radius < visible->getMinY() ||
                             std::min(from->y, to->y) - radius > visible->getMaxY()))
+            {
+                stroke.finish();
                 continue;
-            if (releaseCenters.empty())
-                drawSegment(*from, *to, radius, color);
-            else
-                trailgeometry::drawOutsideCircles(*from, *to, cutoutRadius, releaseCenters, cuts,
-                                                 [&](auto a, auto b)
-                {
-                    if (a.x != b.x || a.y != b.y)
-                        drawSegment(a, b, radius, color);
-                });
+            }
+            stroke.segment(*from, *to);
         }
+        stroke.finish();
     }
 
     bool TrailNode::shouldShowTrail()
     {
         auto const &settings = m_settings.cachedCaptureSettings();
-        return settings.alwaysShow || (m_wasDead && settings.showOnDeath) ||
+        return settings.alwaysShow || (m_recordedDeathFrame && settings.showOnDeath) ||
                (settings.modDetection && ModDetection::enabled());
     }
 
-    void TrailNode::drawFlatTriangle(cocos2d::CCPoint const &a, cocos2d::CCPoint const &b,
-                                     cocos2d::CCPoint const &c, cocos2d::ccColor4F color)
+#ifdef GEODE_IS_ANDROID
+    void TrailNode::restoreBuffers(CCObject *sender)
     {
-        if (color.a <= 0.f)
-            return;
-        constexpr unsigned int kVertexCount = 3;
-        if (m_nBufferCount + kVertexCount > m_uBufferCapacity)
-        {
-            auto newCapacity = m_uBufferCapacity + std::max(m_uBufferCapacity, kVertexCount);
-            auto newBuffer = static_cast<cocos2d::ccV2F_C4B_T2F *>(
-                std::realloc(m_pBuffer, newCapacity * sizeof(cocos2d::ccV2F_C4B_T2F)));
-            if (!newBuffer)
-                return;
-            m_pBuffer = newBuffer;
-            m_uBufferCapacity = newCapacity;
-        }
+        CCDrawNode::listenBackToForeground(sender);
+        m_meshBuffer.contextLost();
+    }
+#endif
 
-        auto vertexColor = cocos2d::ccc4BFromccc4F(color);
-        auto makeVertex = [&](cocos2d::CCPoint point)
-        {
-            return cocos2d::ccV2F_C4B_T2F{{point.x, point.y}, vertexColor, {0.f, 0.f}};
-        };
-        auto triangles = reinterpret_cast<cocos2d::ccV2F_C4B_T2F_Triangle *>(m_pBuffer + m_nBufferCount);
-        triangles[0] = {makeVertex(a), makeVertex(b), makeVertex(c)};
-        m_nBufferCount += kVertexCount;
-        m_bDirty = true;
+    void TrailNode::draw()
+    {
+        if (m_mesh.vertices().empty() || !getShaderProgram())
+            return;
+
+        CC_NODE_DRAW_SETUP();
+        ccGLBlendFunc(m_sBlendFunc.src, m_sBlendFunc.dst);
+        ccGLEnableVertexAttribs(kCCVertexAttribFlag_Position | kCCVertexAttribFlag_Color);
+        m_meshBuffer.draw(m_mesh);
     }
 }

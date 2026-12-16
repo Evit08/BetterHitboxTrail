@@ -10,7 +10,7 @@
 #include <array>
 #include <cmath>
 
-#include "../CollisionOverlay.hpp"
+#include "../collision/CollisionOverlay.hpp"
 #include "../TrailNode.hpp"
 #include "../trail/TrailSettings.hpp"
 

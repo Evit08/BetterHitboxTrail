@@ -9,14 +9,17 @@
 
 namespace hitboxtrail::trailcapture
 {
-    using LineTrail = std::deque<std::optional<cocos2d::CCPoint>>;
+    struct LineSample
+    {
+        std::optional<cocos2d::CCPoint> position; // Empty at a path break.
+        bool extraClickSample = false;
+    };
+    using LineTrail = std::deque<LineSample>;
 
     struct PlayerTrail
     {
         std::deque<TrailState> states;
         bool lastHeld = false; // Jump-button state at the previous sample (regular and between-frame)
-        TrailState::Click flashClick = TrailState::Click::None;
-        int flashTicks = 0;
         std::optional<TrailState> previousTickState;
         double timeOrigin = 0.0;
         double lastGameTime = 0.0;
@@ -26,8 +29,6 @@ namespace hitboxtrail::trailcapture
         {
             states.clear();
             lastHeld = false;
-            flashClick = TrailState::Click::None;
-            flashTicks = 0;
             previousTickState.reset();
         }
     };
@@ -58,7 +59,7 @@ namespace hitboxtrail::trailcapture
         }
         void suspendTimedSampling();
         void recordTimedTick(PlayerObject *player, PlayerTrail &trail, int captureRate,
-                             double gameTime, double stepSeconds);
+                             double gameTime, double stepSeconds, bool forceSingle = false);
         void record(PlayerObject *player, PlayerTrail &trail,
                     trailsettings::CaptureSettings const &settings,
                     SampleOptions const &options);
@@ -74,12 +75,13 @@ namespace hitboxtrail::trailcapture
 
     private:
         static GameMode currentGameMode(PlayerObject *player);
+        void appendLineSample(size_t index, LineSample sample, size_t length);
 
         PlayerTrail m_player1Trail;
         PlayerTrail m_player2Trail;
         std::optional<std::array<LineTrail, 2>> m_lineTrails;
         bool m_lineEnabled = false;
-        bool m_breakLineOnResume = false;
+        std::array<bool, 2> m_breakLineOnResume{};
         trailfade::Clock m_clock;
         TrailEffects m_effects;
     };

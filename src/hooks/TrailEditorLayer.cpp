@@ -1,6 +1,6 @@
 #include <Geode/modify/LevelEditorLayer.hpp>
 
-#include "../CollisionOverlay.hpp"
+#include "../collision/CollisionOverlay.hpp"
 #include "../TrailNode.hpp"
 #include <algorithm>
 #include <utility>

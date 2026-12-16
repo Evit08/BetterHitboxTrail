@@ -36,17 +36,43 @@ namespace hitboxtrail::trailcapture
         if (m_lineTrails)
             for (auto &trail : *m_lineTrails)
                 trail.clear();
-        m_breakLineOnResume = false;
+        m_breakLineOnResume.fill(false);
         m_clock = {};
     }
 
     void TrailCapture::setLineTrailEnabled(bool enabled)
     {
         if (m_lineEnabled && !enabled)
-            m_breakLineOnResume = true;
+            m_breakLineOnResume.fill(true);
         if (enabled && !m_lineTrails)
             m_lineTrails.emplace();
         m_lineEnabled = enabled;
+    }
+
+    void TrailCapture::appendLineSample(size_t index, LineSample sample, size_t length)
+    {
+        auto &trail = (*m_lineTrails)[index];
+        auto const &point = sample.position;
+        auto last = trail.empty() ? nullptr : &trail.back();
+        if (!point)
+        {
+            if (last && last->position)
+                trail.push_back(sample);
+        }
+        else if (last && last->position && point->x == last->position->x && point->y == last->position->y)
+        {
+            // A tick landing on an input vertex makes it a regular sample.
+            if (!sample.extraClickSample)
+                last->extraClickSample = false;
+        }
+        else
+        {
+            if (m_breakLineOnResume[index] && last && last->position)
+                trail.push_back({std::nullopt});
+            trail.push_back(sample);
+        }
+        m_breakLineOnResume[index] = false;
+        trail.erase(trail.begin(), trailWindowStart(trail, length));
     }
 
     void TrailCapture::recordLineTick(PlayerObject *player1, PlayerObject *player2, size_t length)
@@ -54,28 +80,15 @@ namespace hitboxtrail::trailcapture
         if (!m_lineEnabled)
             return;
 
-        auto record = [this, length](LineTrail &trail, PlayerObject *player)
+        // A missing player breaks the path when leaving dual mode.
+        auto tick = [](PlayerObject *player) -> LineSample
         {
-            if (player)
-            {
-                auto position = player->getPosition();
-                if (trail.empty() || !trail.back() ||
-                    trail.back()->x != position.x || trail.back()->y != position.y)
-                {
-                    if (m_breakLineOnResume && !trail.empty() && trail.back())
-                        trail.push_back(std::nullopt);
-                    trail.push_back(position);
-                }
-            }
-            else if (!trail.empty() && trail.back())
-                trail.push_back(std::nullopt); // Break the path when a player leaves dual mode.
-
-            while (trail.size() > length)
-                trail.pop_front();
+            if (!player)
+                return {std::nullopt};
+            return {player->getPosition()};
         };
-        record((*m_lineTrails)[0], player1);
-        record((*m_lineTrails)[1], player2);
-        m_breakLineOnResume = false;
+        appendLineSample(0, tick(player1), length);
+        appendLineSample(1, tick(player2), length);
     }
 
     void TrailCapture::setEffects(TrailEffects effects)
@@ -84,18 +97,12 @@ namespace hitboxtrail::trailcapture
         // new samples. Keep the shared geometry and click colors intact.
         if ((m_effects.fill && !effects.fill) || (m_effects.fade && !effects.fade))
         {
-            auto revoke = [&](TrailState &state)
-            {
-                state.effects.fill &= effects.fill;
-                state.effects.fade &= effects.fade;
-            };
             for (auto *trail : {&m_player1Trail, &m_player2Trail})
-            {
                 for (auto &state : trail->states)
-                    revoke(state);
-                if (trail->previousTickState)
-                    revoke(*trail->previousTickState);
-            }
+                {
+                    state.effects.fill &= effects.fill;
+                    state.effects.fade &= effects.fade;
+                }
         }
         m_effects = effects;
     }
@@ -108,7 +115,7 @@ namespace hitboxtrail::trailcapture
     }
 
     void TrailCapture::recordTimedTick(PlayerObject *player, PlayerTrail &trail, int captureRate,
-                                       double gameTime, double stepSeconds)
+                                       double gameTime, double stepSeconds, bool forceSingle)
     {
         if (!player || player->m_isDead)
             return;
@@ -126,7 +133,15 @@ namespace hitboxtrail::trailcapture
                            player->getObjectRect(0.25f, 0.25f), player->getRotation(),
                            click, currentGameMode(player), player->m_vehicleSize, false, m_effects, false, time()};
         current.effects.lineMarker &= changed;
+        if (current.effects.lineMarker)
+            current.linePosition = player->getPosition();
 
+        auto appendSample = [&](TrailState sample)
+        {
+            sample.followsClick = forceSingle && !trail.states.empty() && trail.states.back().betweenFrame &&
+                                  sample.click != TrailState::Click::Press && sample.click != TrailState::Click::Release;
+            trail.states.push_back(sample);
+        };
         auto rate = static_cast<std::uint16_t>(std::clamp(captureRate, 1, 240));
         if (!std::isfinite(gameTime))
             return;
@@ -135,7 +150,7 @@ namespace hitboxtrail::trailcapture
             gameTime < trail.lastGameTime - kTimeEpsilon)
         {
             trail.timeOrigin = gameTime - (std::isfinite(stepSeconds) ? std::max(0.0, stepSeconds) : 0.0);
-            trail.states.push_back(current);
+            appendSample(current);
             trail.previousTickState = current;
             trail.lastGameTime = gameTime;
             trail.lastCaptureRate = rate;
@@ -169,7 +184,7 @@ namespace hitboxtrail::trailcapture
                                          : (heldBefore ? TrailState::Click::Hold : TrailState::Click::None);
                 sample.effects.lineMarker &= atTickEnd;
                 capturedEdge |= changed && atTickEnd;
-                trail.states.push_back(sample);
+                appendSample(sample);
                 // Keep the schedule anchored to the game's clock whenever a
                 // sample coincides with a real physics step. Repeated double
                 // additions to m_totalTime can otherwise drift over a run.
@@ -209,26 +224,14 @@ namespace hitboxtrail::trailcapture
         if (!options.sampleThisTick && !changed && options.buttonEdge == TrailState::Click::None)
             return;
 
-        auto effects = m_effects;
-        effects.lineMarker &= click == TrailState::Click::Press || click == TrailState::Click::Release;
-        if (settings.onlyClickRelease && settings.forceSingle)
-        {
-            if (click == TrailState::Click::Press || click == TrailState::Click::Release)
-            {
-                trail.flashClick = click;
-                trail.flashTicks = kFlashTicks;
-            }
-            if (trail.flashTicks > 0)
-            {
-                click = trail.flashClick;
-                --trail.flashTicks;
-            }
-            else
-            {
-                click = TrailState::Click::None;
-            }
-        }
+        auto edge = click == TrailState::Click::Press || click == TrailState::Click::Release;
+        auto followsClick = settings.forceSingle && !options.betweenFrame && !edge &&
+                            !trail.states.empty() && trail.states.back().betweenFrame;
+        if (followsClick)
+            trail.states.back().extraClickSample = true;
 
+        auto effects = m_effects;
+        effects.lineMarker &= edge;
         trail.states.push_back({player->getObjectRect(player->m_vehicleSize, player->m_vehicleSize),
                                 player->getObjectRect(0.25f, 0.25f),
                                 player->getRotation(),
@@ -236,7 +239,9 @@ namespace hitboxtrail::trailcapture
                                 currentGameMode(player),
                                 player->m_vehicleSize,
                                 options.betweenFrame, effects, options.betweenFrame && !settings.onlyClickRelease,
-                                time()});
+                                time(), {}, followsClick});
+        if (effects.lineMarker)
+            trail.states.back().linePosition = player->getPosition();
     }
 
     void TrailCapture::captureEdge(bool isPlayer1, PlayerObject *player1, PlayerObject *player2,
@@ -247,11 +252,13 @@ namespace hitboxtrail::trailcapture
             return;
         auto *player = isPlayer1 ? player1 : player2;
         auto &trail = isPlayer1 ? m_player1Trail : m_player2Trail;
-        if (!player)
-            return;
-
+        auto before = trail.states.size();
         record(player, trail, settings,
                {.sampleThisTick = false, .betweenFrame = true, .buttonEdge = buttonEdge});
+        // A direction change can occur between tick endpoints. Route the stroke
+        // through the exact marker without consuming another tick of history.
+        if (m_lineEnabled && trail.states.size() != before && trail.states.back().effects.lineMarker)
+            appendLineSample(isPlayer1 ? 0 : 1, {trail.states.back().linePosition, true}, settings.length);
     }
 
     void TrailCapture::trimToMax(size_t length)

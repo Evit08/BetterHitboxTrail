@@ -1,6 +1,6 @@
 #include <Geode/modify/PauseLayer.hpp>
 
-#include "../CollisionOverlay.hpp"
+#include "../collision/CollisionOverlay.hpp"
 #include "../ModDetection.hpp"
 #include "../TrailNode.hpp"
 #include "../trail/TrailSettings.hpp"

@@ -202,19 +202,16 @@ namespace hitboxtrail::trailrenderer
             };
             if (settings.forceSingle)
             {
-                // Enable Only Player alongside Only Click
-                // displaying the hitbox state only at the moment of the click or release
-                auto window = static_cast<size_t>(kFlashTicks);
-                auto begin = states.size() > window ? states.size() - window : size_t{0};
-                for (size_t idx = states.size(); idx-- > begin;)
-                {
-                    auto const &state = states[idx];
-                    if (skipBase(state))
-                        continue;
-                    if (inPass(state))
-                        drawAll(state, 1.f, settings, emit);
-                    break;
-                }
+                // A click and its physics endpoint occupy one tick. Flash the input
+                // position while keeping the endpoint available for the full trail.
+                if (states.empty())
+                    return;
+                auto idx = states.size() - 1;
+                if (showBetweenFrames && states[idx].followsClick && idx > 0)
+                    --idx;
+                auto const &state = states[idx];
+                if (!skipBase(state) && inPass(state))
+                    drawAll(state, 1.f, settings, emit);
                 return;
             }
 
@@ -262,8 +259,7 @@ namespace hitboxtrail::trailrenderer
             {
                 if (!state.effects.lineMarker || offscreen(state.rect, visible))
                     continue;
-                auto centre = cocos2d::CCPointMake(state.rect.getMidX(), state.rect.getMidY());
-                visit(centre, settings.lineCol, state.click == TrailState::Click::Release);
+                visit(state.linePosition, settings.lineCol, state.click == TrailState::Click::Release);
             }
         }
 

@@ -2,7 +2,7 @@
 #include <Geode/binding/GJBaseGameLayer.hpp>
 #include <utility>
 
-#include "../CollisionOverlay.hpp"
+#include "../collision/CollisionOverlay.hpp"
 
 using namespace geode::prelude;
 using namespace hitboxtrail;
@@ -76,9 +76,25 @@ namespace hitboxtrail
             scope && scope->object == object && scope->slopeOverlay)
         {
             scope->damageReported = true;
-            return {scope->captureSlopeContact(true), CollisionOutcome::SlopeDeathRequest};
+            return {scope->captureSlopeContact(true), CollisionOutcome::DeathRequest};
         }
-        return {overlay->captureOverlap(layer, player, object)};
+        auto sample = overlay->captureOverlap(layer, player, object);
+        if (usesSolidHitbox(object) && !allowsDamageHighlight(layer, player))
+        {
+            // The response can move the player before destroyPlayer. Consume the
+            // pre-response sample so collidedWithObject cannot overwrite this hit.
+            for (auto scope = ActiveCollisionScope::current; scope; scope = scope->previous)
+            {
+                if (scope->player != player || scope->object != object || !scope->contact)
+                    continue;
+                if (!sample)
+                    sample = std::move(scope->contact);
+                scope->contact.reset();
+                break;
+            }
+            return {std::move(sample), CollisionOutcome::DeathRequest};
+        }
+        return {std::move(sample)};
     }
 }
 
@@ -90,15 +106,17 @@ class $modify(CollisionPlayerObject, PlayerObject)
         auto layer = GJBaseGameLayer::get();
         auto overlay = layer && !m_isDead && (this == layer->m_player1 || this == layer->m_player2)
                            ? getCollisionOverlay(layer) : nullptr;
-        auto sample = overlay ? overlay->captureOverlap(layer, this, object) : std::nullopt;
         ActiveCollisionScope active(this, object);
+        if (overlay)
+            active.contact = overlay->captureOverlap(layer, this, object);
         auto hadDamage = m_maybeIsColliding;
         auto collided = PlayerObject::collidedWithObject(dt, object, rect, skipCheck);
         auto damageDetected = !hadDamage && m_maybeIsColliding;
-        if (sample && (collided || m_isDead || damageDetected))
+        auto confirmed = collided || m_isDead || damageDetected;
+        if (active.contact && confirmed)
         {
             auto outcome = damageDetected ? CollisionOutcome::Damage : CollisionOutcome::Contact;
-            overlay->recordOutcome(this, object, std::move(sample), outcome);
+            overlay->recordOutcome(this, object, std::move(active.contact), outcome);
         }
         return collided;
     }

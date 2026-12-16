@@ -1,7 +1,8 @@
 #pragma once
 
 #include <Geode/Geode.hpp>
-#include "trail/TrailTypes.hpp"
+#include "CollisionGeometry.hpp"
+#include "../trail/TrailTypes.hpp"
 #include <array>
 #include <map>
 #include <optional>
@@ -22,13 +23,13 @@ namespace hitboxtrail
     {
         Contact,
         Damage,
-        SlopeDeathRequest
+        DeathRequest
     };
 
     class CollisionOverlayNode : public cocos2d::CCDrawNode
     {
     public:
-        using Polygon = std::vector<cocos2d::CCPoint>;
+        using Polygon = collisiongeometry::Polygon;
         using PlayerTimes = std::array<std::optional<double>, 2>;
         struct Snapshot
         {
@@ -43,6 +44,7 @@ namespace hitboxtrail
 
         static CollisionOverlayNode *create();
         bool init() override;
+        void visit() override;
         void draw() override;
 
         void reset();
@@ -80,9 +82,9 @@ namespace hitboxtrail
         std::vector<Highlight> m_fatal;
         std::vector<Highlight> m_live;
         std::map<size_t, Snapshot> m_history;
-        std::set<std::pair<float, size_t>> m_historyByX;
+        std::set<std::pair<double, size_t>> m_historyByX;
         size_t m_nextHistoryIndex = 0;
-        float m_maxHistoryWidth = 0.f;
+        double m_maxHistoryWidth = 0.0;
         bool m_dirty = false;
         bool m_trimPending = false;
         std::optional<cocos2d::CCRect> m_visibleRect;
@@ -95,6 +97,7 @@ namespace hitboxtrail
     };
 
     CollisionOverlayNode *getCollisionOverlay(GJBaseGameLayer *layer);
+    bool usesSolidHitbox(GameObject const *object);
     bool allowsDamageHighlight(GJBaseGameLayer *layer, PlayerObject *player);
     void noteDeathRequest(GJBaseGameLayer *layer, PlayerObject *player);
     GameObject *activeCollisionObject(PlayerObject *player);

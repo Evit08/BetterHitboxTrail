@@ -1,3 +1,9 @@
+## v1.0.5
+
+- Optimized geometry calculations and trail rendering.
+
+- Fixed an issue where Highlight Collisions and Highlight Contacts could miss very small overlaps.
+
 ## v1.0.4
 
 - Various bug fixes

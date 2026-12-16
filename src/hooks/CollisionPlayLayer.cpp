@@ -1,7 +1,7 @@
 #include <Geode/modify/PlayLayer.hpp>
 #include <utility>
 
-#include "../CollisionOverlay.hpp"
+#include "../collision/CollisionOverlay.hpp"
 
 using namespace geode::prelude;
 using namespace hitboxtrail;

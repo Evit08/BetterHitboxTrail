@@ -3,8 +3,10 @@
 #include <Geode/Geode.hpp>
 #include "trail/TrailCapture.hpp"
 #include "trail/TrailRenderer.hpp"
+#include "trail/TrailMeshBuffer.hpp"
 #include "trail/TrailSettings.hpp"
 #include <array>
+#include <span>
 
 namespace hitboxtrail
 {
@@ -13,6 +15,7 @@ namespace hitboxtrail
     public:
         static TrailNode *create();
         bool init() override;
+        void draw() override;
 
         void resetTrails();
         bool capture(GJBaseGameLayer *layer, double stepSeconds);
@@ -41,15 +44,17 @@ namespace hitboxtrail
                            std::optional<cocos2d::CCRect> const &visible, float thickness, cocos2d::ccColor4F color,
                            std::span<cocos2d::CCPoint const> releaseCenters);
         bool shouldShowTrail();
-        void drawFlatTriangle(cocos2d::CCPoint const &a, cocos2d::CCPoint const &b,
-                              cocos2d::CCPoint const &c, cocos2d::ccColor4F color);
+#ifdef GEODE_IS_ANDROID
+        void restoreBuffers(cocos2d::CCObject *sender);
+#endif
 
+        trailgeometry::TrailMesh m_mesh;
+        trailgeometry::TrailMeshBuffer m_meshBuffer;
         trailcapture::TrailCapture m_capture;
         trailsettings::TrailSettings m_settings;
         trailrenderer::TrailRenderer m_renderer;
         bool m_showingTrail = false;
         bool m_viewingCarriedTrail = false;
-        bool m_wasDead = false;
         bool m_recordedDeathFrame = false;
         std::optional<double> m_lastLineTickTime;
     };

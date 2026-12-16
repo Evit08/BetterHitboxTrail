@@ -1,9 +1,8 @@
 #include "CollisionOverlay.hpp"
 
-#include "TrailNode.hpp"
-#include "trail/TrailGeometry.hpp"
-#include "trail/TrailRenderer.hpp"
-#include "trail/TrailSettings.hpp"
+#include "../TrailNode.hpp"
+#include "../trail/TrailRenderer.hpp"
+#include "../trail/TrailSettings.hpp"
 
 #include <Geode/binding/OBB2D.hpp>
 #include <Geode/binding/LevelSettingsObject.hpp>
@@ -11,7 +10,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
-#include <numbers>
 #include <optional>
 #include <utility>
 
@@ -21,10 +19,12 @@ namespace hitboxtrail
 {
     namespace
     {
-        using Point = cocos2d::CCPoint;
-        using Polygon = CollisionOverlayNode::Polygon;
+        using collisiongeometry::Box;
+        using collisiongeometry::Circle;
+        using collisiongeometry::overlap;
+        using collisiongeometry::Point;
+        using collisiongeometry::Polygon;
 
-        constexpr float kAreaEpsilon = 0.0001f;
         constexpr float kContactSampleStep = 1.f;
 
         bool nearlySamePolygon(Polygon const &a, Polygon const &b)
@@ -35,7 +35,7 @@ namespace hitboxtrail
                             std::abs(first.y - second.y) < kContactSampleStep; });
         }
 
-        cocos2d::CCRect polygonBounds(Polygon const &polygon)
+        Box polygonBounds(Polygon const &polygon)
         {
             auto minX = polygon.front().x, maxX = minX;
             auto minY = polygon.front().y, maxY = minY;
@@ -46,61 +46,25 @@ namespace hitboxtrail
                 minY = std::min(minY, point.y);
                 maxY = std::max(maxY, point.y);
             }
-            return {minX, minY, maxX - minX, maxY - minY};
+            return {minX, minY, maxX, maxY};
         }
 
-        Point subtract(Point a, Point b)
+        Box hitbox(cocos2d::CCRect const &rect)
         {
-            return {a.x - b.x, a.y - b.y};
-        }
-
-        float cross(Point a, Point b)
-        {
-            return a.x * b.y - a.y * b.x;
-        }
-
-        float signedArea(Polygon const &polygon)
-        {
-            float twiceArea = 0.f;
-            for (size_t i = 0; i < polygon.size(); ++i)
-                twiceArea += cross(polygon[i], polygon[(i + 1) % polygon.size()]);
-            return twiceArea * 0.5f;
-        }
-
-        Polygon rectPolygon(cocos2d::CCRect rect)
-        {
-            if (rect.size.width <= 0.f || rect.size.height <= 0.f)
-                return {};
-            return {{rect.getMinX(), rect.getMinY()},
-                    {rect.getMaxX(), rect.getMinY()},
-                    {rect.getMaxX(), rect.getMaxY()},
-                    {rect.getMinX(), rect.getMaxY()}};
-        }
-
-        Polygon circlePolygon(Point center, float radius)
-        {
-            if (radius <= 0.f)
-                return {};
-            constexpr int segments = 48;
-            Polygon polygon;
-            polygon.reserve(segments);
-            for (int i = 0; i < segments; ++i)
-            {
-                auto angle = 2.f * std::numbers::pi_v<float> * i / segments;
-                polygon.push_back({center.x + radius * std::cos(angle),
-                                   center.y + radius * std::sin(angle)});
-            }
-            return polygon;
+            return {rect.getMinX(), rect.getMinY(), rect.getMaxX(), rect.getMaxY()};
         }
 
         Polygon orientedPolygon(OBB2D *box)
         {
-            if (!box)
-                return {};
-            return {box->m_corners.begin(), box->m_corners.end()};
+            Polygon polygon;
+            if (box)
+            {
+                polygon.reserve(box->m_corners.size());
+                for (auto corner : box->m_corners)
+                    polygon.push_back({corner.x, corner.y});
+            }
+            return polygon;
         }
-
-        Polygon overlap(Polygon player, Polygon const &object);
 
         Polygon contactMarker(Point point)
         {
@@ -118,7 +82,7 @@ namespace hitboxtrail
                 // collidedWithObjectInternal tests the 0.3-scale rectangle for
                 // damage from a flat face, and the full rectangle for landing.
                 auto playerRect = damage ? player->getObjectRect(0.3f, 0.3f) : player->getObjectRect();
-                auto polygon = overlap(rectPolygon(playerRect), rectPolygon(*flatFace));
+                auto polygon = overlap(hitbox(playerRect), hitbox(*flatFace));
                 if (!polygon.empty())
                     return polygon;
                 return contactMarker({std::clamp(playerPosition.x, flatFace->getMinX(), flatFace->getMaxX()),
@@ -132,25 +96,25 @@ namespace hitboxtrail
             auto left = rect.getMinX(), right = rect.getMaxX();
             auto direction = object->m_slopeDirection;
             auto solidAbove = direction == 1 || direction == 3 || direction == 5 || direction == 6;
-            auto flatY = solidAbove ? rect.getMaxY() : rect.getMinY();
+            double flatY = solidAbove ? rect.getMaxY() : rect.getMinY();
             auto edgeY = [&](float x)
             {
 #ifdef GEODE_IS_IOS
                 // The iOS bindings do not expose slopeYPos. Reconstruct the diagonal
                 // from the collision rectangle, including the engine's hazard offset.
-                auto rise = (static_cast<double>(x) - left) * (rect.size.height / rect.size.width);
+                auto rise = (static_cast<double>(x) - left) * rect.size.height / rect.size.width;
                 auto height = object->m_slopeUphill ? rect.getMinY() + rise : rect.getMaxY() - rise;
                 constexpr double hazardOffset = 4.0;
                 if (object->m_slopeIsHazard)
                     height += solidAbove ? -hazardOffset : hazardOffset;
-                auto y = static_cast<float>(height);
+                auto y = height;
 #else
                 // The engine includes the hazard offset in the diagonal height.
-                auto y = static_cast<float>(object->slopeYPos(x));
+                auto y = object->slopeYPos(x);
 #endif
                 return solidAbove ? std::min(y, flatY) : std::max(y, flatY);
             };
-            auto polygon = overlap(rectPolygon(player->getObjectRect()),
+            auto polygon = overlap(hitbox(player->getObjectRect()).corners(),
                                    {{left, flatY}, {right, flatY}, {right, edgeY(right)}, {left, edgeY(left)}});
             if (!polygon.empty())
                 return polygon;
@@ -167,61 +131,6 @@ namespace hitboxtrail
             if (player->m_isSpider)
                 return GameMode::Spider;
             return GameMode::Cube;
-        }
-
-        Point edgeIntersection(Point start, Point end, Point edgeStart, Point edgeEnd)
-        {
-            auto direction = subtract(end, start);
-            auto edge = subtract(edgeEnd, edgeStart);
-            auto denominator = cross(direction, edge);
-            if (std::abs(denominator) < kAreaEpsilon)
-                return end;
-            auto ratio = cross(subtract(edgeStart, start), edge) / denominator;
-            return {start.x + direction.x * ratio, start.y + direction.y * ratio};
-        }
-
-        // Both hitboxes are convex. Keep two buffers and reuse them across edges.
-        void clipOverlap(Polygon &polygon, Polygon const &clip, Polygon &scratch)
-        {
-            auto edgeCount = clip.size();
-            if (polygon.size() < 3 || edgeCount < 3)
-            {
-                polygon.clear();
-                return;
-            }
-            auto clockwise = signedArea(clip) < 0.f;
-            for (size_t i = 0; i < edgeCount && !polygon.empty(); ++i)
-            {
-                auto start = clockwise ? edgeCount - 1 - i : i;
-                auto end = (start + (clockwise ? edgeCount - 1 : 1)) % edgeCount;
-                auto edgeStart = clip[start];
-                auto edgeEnd = clip[end];
-                auto edge = subtract(edgeEnd, edgeStart);
-                scratch.clear();
-                auto previous = polygon.back();
-                auto previousInside = cross(edge, subtract(previous, edgeStart)) >= -kAreaEpsilon;
-                for (auto current : polygon)
-                {
-                    auto currentInside = cross(edge, subtract(current, edgeStart)) >= -kAreaEpsilon;
-                    if (currentInside != previousInside)
-                        scratch.push_back(edgeIntersection(previous, current, edgeStart, edgeEnd));
-                    if (currentInside)
-                        scratch.push_back(current);
-                    previous = current;
-                    previousInside = currentInside;
-                }
-                polygon.swap(scratch);
-            }
-            if (polygon.size() < 3 || std::abs(signedArea(polygon)) < kAreaEpsilon)
-                polygon.clear();
-        }
-
-        // Clip the player's polygon to the object polygon.
-        Polygon overlap(Polygon player, Polygon const &object)
-        {
-            Polygon scratch;
-            clipOverlap(player, object, scratch);
-            return player;
         }
 
         bool overlayEnabled()
@@ -302,8 +211,8 @@ namespace hitboxtrail
             CollisionKind kind;
         };
 
-        bool touchesHazard(GJBaseGameLayer *layer, PlayerObject *player, GameObject *object,
-                           cocos2d::CCRect const &playerRect)
+        bool testHazard(GJBaseGameLayer *layer, PlayerObject *player, GameObject *object,
+                        cocos2d::CCRect const &playerRect)
         {
             if (!object || object->m_isGroupDisabled || object->m_isDisabled)
                 return false;
@@ -325,41 +234,48 @@ namespace hitboxtrail
         std::optional<CollisionArea> collisionArea(GJBaseGameLayer *layer,
                                                    PlayerObject *player, GameObject *object)
         {
-            if (!layer)
-                return std::nullopt;
-            if (object->m_objectType == GameObjectType::Slope)
+            if (!layer || object->m_objectType == GameObjectType::Slope)
                 return std::nullopt;
 
             auto playerRect = player->getObjectRect(player->m_vehicleSize, player->m_vehicleSize);
             CollisionArea area{{}, CollisionKind::Square};
-            if (object->m_objectType == GameObjectType::Solid ||
-                object->m_objectType == GameObjectType::Breakable)
+            auto playerBox = hitbox(playerRect);
+            if (usesSolidHitbox(object))
             {
                 area.kind = CollisionKind::Blue;
-                auto miniRect = player->getObjectRect(0.25f, 0.25f);
-                auto solidRect = trailgeometry::insetRect(miniRect, trailsettings::blueInsetFor(playerMode(player)));
-                area.polygon = overlap(rectPolygon(solidRect), rectPolygon(object->getObjectRect()));
+                auto mini = hitbox(player->getObjectRect(0.25f, 0.25f));
+                auto inset = trailsettings::blueInsetFor(playerMode(player));
+                playerBox = {mini.left + inset, mini.bottom + inset, mini.right - inset, mini.top - inset};
             }
-            else if (object->m_objectRadius > 0.f)
+
+            if (area.kind == CollisionKind::Square && object->m_objectRadius > 0.f)
             {
-                auto fixedRadius = layer->m_levelSettings &&
-                                   layer->m_levelSettings->m_fixRadiusCollision;
-                area.kind = fixedRadius ? CollisionKind::Circle : CollisionKind::Square;
-                auto center = Point{playerRect.getMidX(), playerRect.getMidY()};
-                auto radius = std::min(playerRect.size.width, playerRect.size.height) * 0.5f;
-                area.polygon = overlap(fixedRadius ? circlePolygon(center, radius) : rectPolygon(playerRect),
-                                       circlePolygon(object->getPosition(), object->getObjectRadius()));
+                auto fixedRadius = layer->m_levelSettings && layer->m_levelSettings->m_fixRadiusCollision;
+                auto position = object->getPosition();
+                Circle hazard{{position.x, position.y}, object->getObjectRadius()};
+                if (fixedRadius)
+                {
+                    area.kind = CollisionKind::Circle;
+                    Circle playerCircle{{(playerBox.left + playerBox.right) * 0.5,
+                                         (playerBox.bottom + playerBox.top) * 0.5},
+                                        std::min(playerRect.size.width, playerRect.size.height) * 0.5};
+                    area.polygon = overlap(playerCircle, hazard);
+                }
+                else
+                    area.polygon = overlap(playerBox, hazard);
             }
-            else if (object->m_shouldUseOuterOb)
+            else if (area.kind == CollisionKind::Square && object->m_shouldUseOuterOb)
             {
                 area.kind = CollisionKind::Rotation;
-                area.polygon = overlap(orientedPolygon(player->getOrientedBox()),
-                                       orientedPolygon(object->getOrientedBox()));
-                area.polygon = overlap(std::move(area.polygon), rectPolygon(playerRect));
+                auto playerPolygon = orientedPolygon(player->getOrientedBox());
+                auto objectPolygon = orientedPolygon(object->getOrientedBox());
+                area.polygon = overlap(std::move(playerPolygon), objectPolygon);
+                area.polygon = overlap(std::move(area.polygon), playerBox.corners());
             }
             else
             {
-                area.polygon = overlap(rectPolygon(playerRect), rectPolygon(object->getObjectRect()));
+                auto objectBox = hitbox(object->getObjectRect());
+                area.polygon = overlap(playerBox, objectBox);
             }
             if (area.polygon.empty())
                 return std::nullopt;
@@ -381,9 +297,11 @@ namespace hitboxtrail
                 node.m_uBufferCapacity = capacity;
             }
             auto vertexColor = cocos2d::ccc4BFromccc4F(color);
-            auto vertex = [vertexColor](Point point)
+            auto vertex = [vertexColor, origin = node.getPosition()](Point point)
             {
-                return cocos2d::ccV2F_C4B_T2F{{point.x, point.y}, vertexColor, {0.f, 0.f}};
+                auto x = static_cast<float>(point.x - origin.x);
+                auto y = static_cast<float>(point.y - origin.y);
+                return cocos2d::ccV2F_C4B_T2F{{x, y}, vertexColor, {0.f, 0.f}};
             };
             auto first = vertex(polygon.front());
             auto buffer = node.m_pBuffer + node.m_nBufferCount;
@@ -396,6 +314,12 @@ namespace hitboxtrail
             node.m_nBufferCount = required;
             node.m_bDirty = true;
         }
+    }
+
+    bool usesSolidHitbox(GameObject const *object)
+    {
+        return object && (object->m_objectType == GameObjectType::Solid ||
+                          object->m_objectType == GameObjectType::Breakable);
     }
 
     CollisionOverlayNode *CollisionOverlayNode::create()
@@ -416,6 +340,25 @@ namespace hitboxtrail
             return false;
         setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
         return true;
+    }
+
+    void CollisionOverlayNode::visit()
+    {
+        // Rebase before CCNode applies its transform. Keep the origin fixed between
+        // grid crossings so camera motion can reuse the existing vertex buffer.
+        if (auto layer = GJBaseGameLayer::get())
+        {
+            constexpr float step = 256.f;
+            auto camera = layer->m_gameState.m_cameraPosition;
+            auto x = std::round(camera.x / step) * step;
+            auto y = std::round(camera.y / step) * step;
+            if (getPositionX() != x || getPositionY() != y)
+            {
+                setPosition({x, y});
+                m_dirty = true;
+            }
+        }
+        CCDrawNode::visit();
     }
 
     void CollisionOverlayNode::draw()
@@ -446,7 +389,7 @@ namespace hitboxtrail
         m_history.clear();
         m_historyByX.clear();
         m_nextHistoryIndex = 0;
-        m_maxHistoryWidth = 0.f;
+        m_maxHistoryWidth = 0.0;
         m_dirty = false;
         m_trimPending = false;
         m_oldestSamples = {};
@@ -524,8 +467,8 @@ namespace hitboxtrail
         auto bounds = polygonBounds(snapshot.collision);
         auto index = m_nextHistoryIndex++;
         m_history.emplace(index, std::move(snapshot));
-        m_historyByX.emplace(bounds.getMinX(), index);
-        m_maxHistoryWidth = std::max(m_maxHistoryWidth, bounds.size.width);
+        m_historyByX.emplace(bounds.left, index);
+        m_maxHistoryWidth = std::max(m_maxHistoryWidth, bounds.right - bounds.left);
         m_dirty = true;
     }
 
@@ -587,31 +530,34 @@ namespace hitboxtrail
             return;
         m_trimPending = false;
 
-        m_dirty |= std::erase_if(m_history, [this](auto const &entry)
+        auto historyExpired = std::erase_if(m_history, [this](auto const &entry)
         {
             auto const &[index, highlight] = entry;
             if (withinTrailWindow(highlight))
                 return false;
-            m_historyByX.erase({polygonBounds(highlight.collision).getMinX(), index});
+            m_historyByX.erase({polygonBounds(highlight.collision).left, index});
             return true;
-        }) > 0;
+        });
         auto expired = [this](Snapshot const &highlight) { return !withinTrailWindow(highlight); };
-        m_dirty |= std::erase_if(m_live, expired) > 0;
-        m_dirty |= std::erase_if(m_fatal, expired) > 0;
+        auto liveExpired = std::erase_if(m_live, expired);
+        auto deadExpired = std::erase_if(m_fatal, expired);
+        if (historyExpired || liveExpired || deadExpired)
+            m_dirty = true;
     }
 
     void CollisionOverlayNode::beginLiveFrame(PlayerObject *player)
     {
         if (!player)
             return;
-        m_dirty |= std::erase_if(m_live, [this, player](Highlight const &entry)
+        auto removed = std::erase_if(m_live, [this, player](Highlight const &entry)
         {
             if (entry.player != player)
                 return false;
             if (!entry.hazardCandidate)
                 archive(entry);
             return true;
-        }) > 0;
+        });
+        m_dirty |= removed > 0;
     }
 
     void CollisionOverlayNode::discardLiveContacts(PlayerObject *player)
@@ -642,9 +588,10 @@ namespace hitboxtrail
         for (size_t i = 0; i < count; ++i)
         {
             auto object = objects[i];
-            if (!touchesHazard(layer, player, object, playerRect))
+            if (!testHazard(layer, player, object, playerRect))
                 continue;
-            recordOutcome(player, object, captureOverlap(layer, player, object), CollisionOutcome::Damage);
+            recordOutcome(player, object, captureOverlap(layer, player, object),
+                          CollisionOutcome::Damage);
             return;
         }
     }
@@ -652,8 +599,7 @@ namespace hitboxtrail
     std::optional<CollisionOverlayNode::Snapshot> CollisionOverlayNode::captureOverlap(
         GJBaseGameLayer *layer, PlayerObject *player, GameObject *object) const
     {
-        if (!overlayEnabled() || !player || player->m_isDead || !object ||
-            isRespawnSpike(layer, object))
+        if (!overlayEnabled() || !player || player->m_isDead || !object || isRespawnSpike(layer, object))
             return std::nullopt;
         auto area = collisionArea(layer, player, object);
         if (!area)
@@ -672,7 +618,11 @@ namespace hitboxtrail
             return std::nullopt;
         if (rotationOrigin)
             for (auto &point : polygon)
-                point = trailgeometry::rotatePointAround(point, *rotationOrigin, 0.f, -1.f);
+            {
+                auto dx = point.x - rotationOrigin->x;
+                auto dy = point.y - rotationOrigin->y;
+                point = {rotationOrigin->x + dy, rotationOrigin->y - dx};
+            }
         return Snapshot{std::move(polygon), CollisionKind::Square};
     }
 
@@ -690,7 +640,8 @@ namespace hitboxtrail
         if (hazardCandidate && !allowsDamage)
             return;
 
-        // The slope's direct destroyPlayer request bypasses checkCollisions' ignoreDamage test.
+        // A damage flag alone is insufficient during an ignored pass. Slopes and
+        // solids can independently call destroyPlayer, even when noclip prevents death.
         if (outcome == CollisionOutcome::Damage && !player->m_isDead && !allowsDamage)
             return;
         auto sameContact = [player, object](Highlight const &entry)
@@ -722,15 +673,17 @@ namespace hitboxtrail
             return sameContact(entry) && entry.kind == sample->kind;
         });
         sample->fatal = fatal;
-        sample->substepContact = !fatal && !allowsDamage;
+        // Preserve each confirmed substep position across the next collision pass.
+        auto directRequest = outcome == CollisionOutcome::DeathRequest;
+        sample->substepContact = !allowsDamage && (!fatal || directRequest);
         if (layer)
         {
             if (auto trail = getTrail(layer))
             {
                 sample->lastSeen[player == layer->m_player2] =
                     trail->captureTimeAt(layer->m_gameState.m_totalTime);
-                // The next collision pass can archive a surviving slope hit before finishTick.
-                if (outcome == CollisionOutcome::SlopeDeathRequest && !player->m_isDead)
+                // The next collision pass can archive a surviving hit before finishTick.
+                if (directRequest && !player->m_isDead)
                     sample->click = trail->latestClick(layer, player).value_or(sample->click);
             }
         }
@@ -745,22 +698,30 @@ namespace hitboxtrail
     void CollisionOverlayNode::redraw()
     {
         clear();
-        if (!overlayEnabled())
+        auto trailEnabled = trailsettings::loadBool("hitbox-trail-enabled");
+        auto highlightCollisions = trailsettings::loadBool("highlight-collisions");
+        auto highlightContacts = trailsettings::loadBool("highlight-contacts");
+        if (!trailEnabled || (!highlightCollisions && !highlightContacts))
             return;
         trailsettings::TrailSettings trailSettings;
         auto const &settings = trailSettings.cachedRenderSettings();
-        auto highlightCollisions = trailsettings::loadBool("highlight-collisions");
-        auto highlightContacts = trailsettings::loadBool("highlight-contacts");
         auto limited = m_oldestSamples[0].has_value() || m_oldestSamples[1].has_value();
         auto draw = [&](Snapshot const &highlight, bool fatal)
         {
-            if (highlight.fatal != fatal || (limited && !withinTrailWindow(highlight)))
+            if (highlight.fatal != fatal)
+                return;
+            if (limited && !withinTrailWindow(highlight))
                 return;
             auto const &polygon = highlight.collision;
             if (polygon.size() < 3)
                 return;
-            if (m_visibleRect && !m_visibleRect->intersectsRect(polygonBounds(polygon)))
-                return;
+            if (m_visibleRect)
+            {
+                auto bounds = polygonBounds(polygon);
+                if (bounds.right < m_visibleRect->getMinX() || bounds.left > m_visibleRect->getMaxX() ||
+                    bounds.top < m_visibleRect->getMinY() || bounds.bottom > m_visibleRect->getMaxY())
+                    return;
+            }
             auto color = colorFor(highlight.kind, highlight.click, fatal, settings);
             drawFlatPolygon(*this, polygon, color);
         };

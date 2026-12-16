@@ -1,6 +1,6 @@
 #include <Geode/modify/GJBaseGameLayer.hpp>
 
-#include "../CollisionOverlay.hpp"
+#include "../collision/CollisionOverlay.hpp"
 #include "../TrailNode.hpp"
 #include <algorithm>
 #include <utility>
@@ -127,8 +127,8 @@ class $modify(TrailGameLayer, GJBaseGameLayer)
             (player == m_player1 || player == m_player2) &&
             (!pass || pass->player == player))
         {
-            auto count = std::min(objects->size(), static_cast<size_t>(std::max(objectCount, 0)));
-            for (size_t i = 0; i < count; ++i)
+            auto candidates = std::min(objects->size(), static_cast<size_t>(std::max(objectCount, 0)));
+            for (size_t i = 0; i < candidates; ++i)
                 overlay->recordLive(this, player, (*objects)[i]);
         }
         GJBaseGameLayer::collisionCheckObjects(player, objects, objectCount, dt);

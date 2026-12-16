@@ -1,77 +1,15 @@
 #pragma once
 
+#include "TrailMesh.hpp"
 #include <Geode/Geode.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <numbers>
-#include <span>
-#include <utility>
-#include <vector>
+#include <type_traits>
 
 namespace hitboxtrail::trailgeometry
 {
-    inline constexpr int kCircleSegments = 24;
-
-    template <class Draw>
-    void drawOutsideCircles(cocos2d::CCPoint from, cocos2d::CCPoint to, float radius,
-                            std::span<cocos2d::CCPoint const> centersByX,
-                            std::vector<std::pair<double, double>> &cuts, Draw &&draw)
-    {
-        cuts.clear();
-        double dx = static_cast<double>(to.x) - from.x;
-        double dy = static_cast<double>(to.y) - from.y;
-        auto lengthSquared = dx * dx + dy * dy;
-        if (lengthSquared == 0.0)
-            return;
-
-        auto minX = std::min(from.x, to.x) - radius;
-        auto maxX = std::max(from.x, to.x) + radius;
-        auto minY = std::min(from.y, to.y) - radius;
-        auto maxY = std::max(from.y, to.y) + radius;
-        auto first = std::ranges::lower_bound(centersByX, minX, {}, &cocos2d::CCPoint::x);
-        for (auto center = first; center != centersByX.end() && center->x <= maxX; ++center)
-        {
-            if (center->y < minY || center->y > maxY)
-                continue;
-            double x = static_cast<double>(center->x) - from.x;
-            double y = static_cast<double>(center->y) - from.y;
-            auto projection = (x * dx + y * dy) / lengthSquared;
-            auto cross = x * dy - y * dx;
-            auto distanceSquared = cross * cross / lengthSquared;
-            auto halfWidthSquared = (static_cast<double>(radius) * radius - distanceSquared) / lengthSquared;
-            if (halfWidthSquared <= 0.0)
-                continue;
-            auto halfWidth = std::sqrt(halfWidthSquared);
-            auto start = std::max(0.0, projection - halfWidth);
-            auto end = std::min(1.0, projection + halfWidth);
-            if (start < end)
-                cuts.emplace_back(start, end);
-        }
-
-        if (cuts.empty())
-        {
-            draw(from, to);
-            return;
-        }
-
-        std::ranges::sort(cuts);
-        auto pointAt = [&](double t)
-        {
-            return cocos2d::CCPointMake(static_cast<float>(from.x + dx * t),
-                                       static_cast<float>(from.y + dy * t));
-        };
-        double next = 0.0;
-        for (auto const &[start, end] : cuts)
-        {
-            if (next < start)
-                draw(pointAt(next), pointAt(start));
-            next = std::max(next, end);
-        }
-        if (next < 1.0)
-            draw(pointAt(next), to);
-    }
-
     inline cocos2d::CCRect insetRect(cocos2d::CCRect rect, float inset)
     {
         inset = std::min(inset, std::min(rect.size.width, rect.size.height) / 2.f);
@@ -108,6 +46,42 @@ namespace hitboxtrail::trailgeometry
         return table;
     }
 
+    inline TrailMesh::Color packColor(cocos2d::ccColor4F c)
+    {
+        // Match ccc4BFromccc4F, including truncation of fractional alpha.
+        return {uint8_t(c.r * 255), uint8_t(c.g * 255), uint8_t(c.b * 255), uint8_t(c.a * 255)};
+    }
+
+    template <class Emit, class Write>
+    void appendShape(Emit &emit, Shape shape, cocos2d::ccColor4F fill, cocos2d::ccColor4F outline, Write write)
+    {
+        if constexpr (std::is_same_v<Emit, TrailMesh>)
+        {
+            emit.beginShape(shape);
+            write([&](cocos2d::CCPoint const &point, TrailMesh::Color color)
+            {
+                emit.add(point.x, point.y, color);
+            }, packColor(fill), packColor(outline));
+        }
+        else
+        {
+            // Triangle visitors consume the same layout with unquantized colors.
+            struct Vertex { cocos2d::CCPoint point; cocos2d::ccColor4F color; };
+            std::array<Vertex, kMaxShapeVertices> vertices;
+            size_t count = 0;
+            write([&](cocos2d::CCPoint point, cocos2d::ccColor4F color)
+            {
+                vertices[count++] = {point, color};
+            }, fill, outline);
+            auto const &p = kPatterns[static_cast<size_t>(shape)];
+            for (size_t i = 0; i < p.count; i += 3)
+            {
+                auto const &a = vertices[p.indices[i]];
+                emit(a.point, vertices[p.indices[i + 1]].point, vertices[p.indices[i + 2]].point, a.color);
+            }
+        }
+    }
+
     template <class Emit>
     void appendRect(Emit &&emit, cocos2d::CCRect rect, float thickness,
                     cocos2d::ccColor4F fill, cocos2d::ccColor4F outline,
@@ -138,38 +112,36 @@ namespace hitboxtrail::trailgeometry
                 point = rotatePointAround(point, centre, cosine, sine);
         }
 
-        if (outline.a <= 0.f)
+        bool stroke = outline.a > 0.f;
+        auto shape = !stroke ? Shape::RectFill : fill.a > 0.f ? Shape::RectBoth : Shape::RectStroke;
+        appendShape(emit, shape, fill, outline, [&](auto add, auto fillColor, auto strokeColor)
         {
-            emit(verts[0], verts[1], verts[2], fill);
-            emit(verts[0], verts[2], verts[3], fill);
-            return;
-        }
+            if (!stroke)
+            {
+                for (auto const &point : verts)
+                    add(point, fillColor);
+                return;
+            }
 
-        auto inner = insetRect(rect, thickness);
-        cocos2d::CCPoint innerVerts[4] = {
-            {inner.getMinX(), inner.getMinY()},
-            {inner.getMaxX(), inner.getMinY()},
-            {inner.getMaxX(), inner.getMaxY()},
-            {inner.getMinX(), inner.getMaxY()},
-        };
-        if (rotated)
-        {
-            for (auto &point : innerVerts)
-                point = rotatePointAround(point, centre, cosine, sine);
-        }
+            auto inner = insetRect(rect, thickness);
+            cocos2d::CCPoint innerVerts[4] = {
+                {inner.getMinX(), inner.getMinY()},
+                {inner.getMaxX(), inner.getMinY()},
+                {inner.getMaxX(), inner.getMaxY()},
+                {inner.getMinX(), inner.getMaxY()},
+            };
+            if (rotated)
+                for (auto &point : innerVerts)
+                    point = rotatePointAround(point, centre, cosine, sine);
 
-        if (fill.a > 0.f)
-        {
-            emit(innerVerts[0], innerVerts[1], innerVerts[2], fill);
-            emit(innerVerts[0], innerVerts[2], innerVerts[3], fill);
-        }
-
-        for (int i = 0; i < 4; ++i)
-        {
-            int next = (i + 1) % 4;
-            emit(verts[i], verts[next], innerVerts[next], outline);
-            emit(verts[i], innerVerts[next], innerVerts[i], outline);
-        }
+            if (fill.a > 0.f)
+                for (auto const &point : innerVerts)
+                    add(point, fillColor);
+            for (auto const &point : verts)
+                add(point, strokeColor);
+            for (auto const &point : innerVerts)
+                add(point, strokeColor);
+        });
     }
 
     template <class Emit>
@@ -187,25 +159,25 @@ namespace hitboxtrail::trailgeometry
                 centre.y + unit[index].y * distance);
         };
 
-        if (outline.a <= 0.f)
+        bool stroke = outline.a > 0.f;
+        auto shape = !stroke ? Shape::CircleFill : fill.a > 0.f ? Shape::CircleBoth : Shape::CircleStroke;
+        auto innerRadius = stroke ? std::max(radius - thickness, 0.f) : radius;
+        appendShape(emit, shape, fill, outline, [&](auto add, auto fillColor, auto strokeColor)
         {
-            for (int i = 0; i < kCircleSegments; ++i)
-                emit(centre, at(i, radius), at(i + 1, radius), fill);
-            return;
-        }
-
-        auto innerRadius = std::max(radius - thickness, 0.f);
-        for (int i = 0; i < kCircleSegments; ++i)
-        {
-            auto innerPoint0 = at(i, innerRadius);
-            auto innerPoint1 = at(i + 1, innerRadius);
             if (fill.a > 0.f)
-                emit(centre, innerPoint0, innerPoint1, fill);
-
-            auto outerPoint0 = at(i, radius);
-            auto outerPoint1 = at(i + 1, radius);
-            emit(outerPoint0, outerPoint1, innerPoint1, outline);
-            emit(outerPoint0, innerPoint1, innerPoint0, outline);
-        }
+                add(centre, fillColor);
+            // Preserve the original final sample, including its float rounding.
+            for (int i = 0; i <= kCircleSegments; ++i)
+            {
+                auto inner = at(i, innerRadius);
+                if (fill.a > 0.f)
+                    add(inner, fillColor);
+                if (stroke)
+                {
+                    add(at(i, radius), strokeColor);
+                    add(inner, strokeColor);
+                }
+            }
+        });
     }
 }

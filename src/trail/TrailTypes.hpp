@@ -55,9 +55,12 @@ namespace hitboxtrail
         TrailEffects effects; // Fits in the padding before capturedAt.
         bool extraClickSample = false;
         double capturedAt = 0.0; // Seconds on TrailCapture's game-time clock.
+        cocos2d::CCPoint linePosition{}; // Player position at a line marker, independent of the hitbox.
+        bool followsClick = false; // Previous sample is this tick's between-frame input.
     };
 
-    inline auto trailWindowStart(std::deque<TrailState> const &states, size_t length)
+    template <class Sample>
+    inline auto trailWindowStart(std::deque<Sample> const &states, size_t length)
     {
         if (length == 0)
             return states.end();
@@ -67,11 +70,14 @@ namespace hitboxtrail
         // Keep extra click samples inside the window set by the regular samples.
         for (auto state = states.rbegin(); state != states.rend(); ++state)
             if (!state->extraClickSample && --length == 0)
-                return std::prev(state.base());
+            {
+                auto first = std::prev(state.base());
+                // Keep an input and its tick endpoint together, even at length 1.
+                if constexpr (requires { first->followsClick; })
+                    if (first->followsClick && first != states.begin())
+                        --first;
+                return first;
+            }
         return states.begin();
     }
-
-    // Used both for the capture flash lifetime and the renderer's force-single
-    // lookback window. Changing one side without the other silently breaks the other.
-    static constexpr int kFlashTicks = 2; // 1 is not displayed
 }
