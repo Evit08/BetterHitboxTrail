@@ -20,6 +20,9 @@ namespace hitboxtrail::trailcapture
         TrailState interpolateState(TrailState const &previous, TrailState const &current, float fraction)
         {
             auto state = current;
+            // Interpolated timestamps have no engine OBB. Use the interpolated
+            // position and shortest-arc angle instead of the next tick's corners.
+            state.rotationCorners.reset();
             state.rect = interpolateRect(previous.rect, current.rect, fraction);
             state.miniRect = interpolateRect(previous.miniRect, current.miniRect, fraction);
             auto angle = std::remainder(current.rotation - previous.rotation, 360.f);
@@ -115,7 +118,8 @@ namespace hitboxtrail::trailcapture
     }
 
     void TrailCapture::recordTimedTick(PlayerObject *player, PlayerTrail &trail, int captureRate,
-                                       double gameTime, double stepSeconds, bool forceSingle)
+                                       double gameTime, double stepSeconds, bool forceSingle,
+                                       CollisionRotation const &rotation)
     {
         if (!player || player->m_isDead)
             return;
@@ -130,8 +134,10 @@ namespace hitboxtrail::trailcapture
         trail.lastHeld = held;
 
         TrailState current{player->getObjectRect(player->m_vehicleSize, player->m_vehicleSize),
-                           player->getObjectRect(0.25f, 0.25f), player->getRotation(),
-                           click, currentGameMode(player), player->m_vehicleSize, false, m_effects, false, time()};
+                           player->getObjectRect(0.25f, 0.25f),
+                           rotation.angle ? *rotation.angle : player->getRotation(),
+                           click, currentGameMode(player), player->m_vehicleSize, false, m_effects, false,
+                           time(), {}, false, rotation.corners};
         current.effects.lineMarker &= changed;
         if (current.effects.lineMarker)
             current.linePosition = player->getPosition();
@@ -205,7 +211,7 @@ namespace hitboxtrail::trailcapture
 
     void TrailCapture::record(PlayerObject *player, PlayerTrail &trail,
                               trailsettings::CaptureSettings const &settings,
-                              SampleOptions const &options)
+                              SampleOptions const &options, CollisionRotation const &rotation)
     {
         if (!player || (player->m_isDead && !options.allowDead))
             return;
@@ -234,12 +240,12 @@ namespace hitboxtrail::trailcapture
         effects.lineMarker &= edge;
         trail.states.push_back({player->getObjectRect(player->m_vehicleSize, player->m_vehicleSize),
                                 player->getObjectRect(0.25f, 0.25f),
-                                player->getRotation(),
+                                rotation.angle ? *rotation.angle : player->getRotation(),
                                 click,
                                 currentGameMode(player),
                                 player->m_vehicleSize,
                                 options.betweenFrame, effects, options.betweenFrame && !settings.onlyClickRelease,
-                                time(), {}, followsClick});
+                                time(), {}, followsClick, rotation.corners});
         if (effects.lineMarker)
             trail.states.back().linePosition = player->getPosition();
     }
@@ -289,20 +295,13 @@ namespace hitboxtrail::trailcapture
 
     GameMode TrailCapture::currentGameMode(PlayerObject *player)
     {
-        if (player->m_isShip)
-            return GameMode::Ship;
-        if (player->m_isBall)
-            return GameMode::Ball;
-        if (player->m_isBird)
-            return GameMode::Ufo;
+        // Preserve mode priority when multiple flags are set during a transition.
+        if (player->m_isShip || player->m_isBall || player->m_isBird)
+            return GameMode::Normal;
         if (player->m_isDart)
             return GameMode::Wave;
-        if (player->m_isRobot)
-            return GameMode::Robot;
-        if (player->m_isSpider)
+        if (!player->m_isRobot && player->m_isSpider)
             return GameMode::Spider;
-        if (player->m_isSwing)
-            return GameMode::Swing;
-        return GameMode::Cube;
+        return GameMode::Normal;
     }
 }

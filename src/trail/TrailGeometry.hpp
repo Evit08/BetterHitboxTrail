@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TrailMesh.hpp"
+#include "TrailTypes.hpp"
 #include <Geode/Geode.hpp>
 #include <algorithm>
 #include <array>
@@ -85,7 +86,7 @@ namespace hitboxtrail::trailgeometry
     template <class Emit>
     void appendRect(Emit &&emit, cocos2d::CCRect rect, float thickness,
                     cocos2d::ccColor4F fill, cocos2d::ccColor4F outline,
-                    float rotation = 0.f)
+                    float rotation = 0.f, RotationCorners const *corners = nullptr)
     {
         if (rect.size.width <= 0.f || rect.size.height <= 0.f)
             return;
@@ -94,17 +95,18 @@ namespace hitboxtrail::trailgeometry
 
         thickness = std::clamp(thickness, 0.f,
                                std::min(rect.size.width, rect.size.height) / 2.f);
-        cocos2d::CCPoint verts[4] = {
-            {rect.getMinX(), rect.getMinY()},
-            {rect.getMaxX(), rect.getMinY()},
-            {rect.getMaxX(), rect.getMaxY()},
-            {rect.getMinX(), rect.getMaxY()},
+        auto rectCorners = [](cocos2d::CCRect const &box) -> RotationCorners
+        {
+            return {{{box.getMinX(), box.getMinY()}, {box.getMaxX(), box.getMinY()},
+                     {box.getMaxX(), box.getMaxY()}, {box.getMinX(), box.getMaxY()}}};
         };
-        auto centre = cocos2d::CCPointMake(rect.getMidX(), rect.getMidY());
-        auto rotated = rotation != 0.f;
+        auto verts = corners ? *corners : rectCorners(rect);
+        auto rotated = !corners && rotation != 0.f;
+        cocos2d::CCPoint centre{};
         float cosine = 1.f, sine = 0.f;
         if (rotated)
         {
+            centre = cocos2d::CCPointMake(rect.getMidX(), rect.getMidY());
             auto radians = -rotation * (std::numbers::pi_v<float> / 180.f);
             cosine = std::cos(radians);
             sine = std::sin(radians);
@@ -123,16 +125,34 @@ namespace hitboxtrail::trailgeometry
                 return;
             }
 
-            auto inner = insetRect(rect, thickness);
-            cocos2d::CCPoint innerVerts[4] = {
-                {inner.getMinX(), inner.getMinY()},
-                {inner.getMaxX(), inner.getMinY()},
-                {inner.getMaxX(), inner.getMaxY()},
-                {inner.getMinX(), inner.getMaxY()},
-            };
-            if (rotated)
-                for (auto &point : innerVerts)
-                    point = rotatePointAround(point, centre, cosine, sine);
+            RotationCorners innerVerts;
+            if (corners)
+            {
+                // Inset along the OBB's two axes, preserving the engine's exact outer vertices.
+                auto insetAxis = [&](size_t i)
+                {
+                    float dx = verts[i].x - verts[0].x;
+                    float dy = verts[i].y - verts[0].y;
+                    float length = std::sqrt(dx * dx + dy * dy);
+                    float factor = length > 0.f ? std::min(thickness / length, 0.5f) : 0.f;
+                    return cocos2d::CCPointMake(dx * factor, dy * factor);
+                };
+                auto u = insetAxis(1), v = insetAxis(3);
+                for (size_t i = 0; i < 4; ++i)
+                {
+                    float sx = (i == 0 || i == 3) ? 1.f : -1.f;
+                    float sy = i < 2 ? 1.f : -1.f;
+                    innerVerts[i] = cocos2d::CCPointMake(verts[i].x + sx * u.x + sy * v.x,
+                                                        verts[i].y + sx * u.y + sy * v.y);
+                }
+            }
+            else
+            {
+                innerVerts = rectCorners(insetRect(rect, thickness));
+                if (rotated)
+                    for (auto &point : innerVerts)
+                        point = rotatePointAround(point, centre, cosine, sine);
+            }
 
             if (fill.a > 0.f)
                 for (auto const &point : innerVerts)

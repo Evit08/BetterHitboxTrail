@@ -57,7 +57,8 @@ namespace hitboxtrail
         void discardLiveContacts(PlayerObject *player);
         void recordLive(GJBaseGameLayer *layer, PlayerObject *player, GameObject *object);
         void recordIgnoredHazard(GJBaseGameLayer *layer, PlayerObject *player);
-        std::optional<Snapshot> captureOverlap(GJBaseGameLayer *layer, PlayerObject *player, GameObject *object) const;
+        std::optional<Snapshot> captureOverlap(GJBaseGameLayer *layer, PlayerObject *player,
+                                               GameObject *object, bool damagePass = true) const;
         std::optional<Snapshot> captureSlopeContact(PlayerObject *player, GameObject *object,
                                                     std::optional<cocos2d::CCRect> flatFace,
                                                     std::optional<cocos2d::CCPoint> rotationOrigin,

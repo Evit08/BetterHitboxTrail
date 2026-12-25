@@ -46,12 +46,10 @@ namespace hitboxtrail::trailrenderer
                 drawLineMarkers(player2, settings, visible, emit);
                 return;
             }
-            auto split = settings.clickOnTop && !settings.onlyClickRelease;
-            // Only Player keeps its short lookback. A single pass can draw
-            // directly without building any additional lists.
+            auto split = settings.clickOnTop && (!settings.onlyClickRelease || settings.forceSingle);
             if (settings.forceSingle || !split)
             {
-                drawDirect(player1, player2, settings, visible, now, emit);
+                drawDirect(player1, player2, settings, split, visible, now, emit);
                 return;
             }
 
@@ -151,10 +149,9 @@ namespace hitboxtrail::trailrenderer
 
         template <class Emit>
         void drawDirect(StateRange player1States, StateRange player2States,
-                        trailsettings::RenderSettings const &settings,
+                        trailsettings::RenderSettings const &settings, bool split,
                         std::optional<cocos2d::CCRect> const &visible, double now, Emit &&emit)
         {
-            auto split = settings.clickOnTop && !settings.onlyClickRelease;
             auto basePass = split ? DrawPass::NonClick : DrawPass::All;
             drawStates(player1States, settings, basePass, visible, now, emit);
             drawStates(player2States, settings, basePass, visible, now, emit);
@@ -181,12 +178,6 @@ namespace hitboxtrail::trailrenderer
             {
                 return state.click == TrailState::Click::Press || state.click == TrailState::Click::Release;
             };
-            auto skipBase = [&](TrailState const &state)
-            {
-                if (state.betweenFrame && !showBetweenFrames)
-                    return true;
-                return onlyClickRelease && !isClick(state);
-            };
             auto inPass = [&](TrailState const &state)
             {
                 switch (pass)
@@ -200,24 +191,39 @@ namespace hitboxtrail::trailrenderer
                 }
                 return true;
             };
-            if (settings.forceSingle)
+            if (settings.forceSingle && !onlyClickRelease)
             {
-                // A click and its physics endpoint occupy one tick. Flash the input
-                // position while keeping the endpoint available for the full trail.
                 if (states.empty())
                     return;
                 auto idx = states.size() - 1;
                 if (showBetweenFrames && states[idx].followsClick && idx > 0)
                     --idx;
                 auto const &state = states[idx];
-                if (!skipBase(state) && inPass(state))
+                if ((!state.betweenFrame || showBetweenFrames) && inPass(state))
                     drawAll(state, 1.f, settings, emit);
                 return;
             }
 
+            // With both filters enabled, keep the latest physics position alongside
+            // the click history, including inputs received before the next tick.
+            TrailState const *player = nullptr;
+            if (settings.forceSingle)
+                for (auto const &state : states | std::views::reverse)
+                    if (!state.betweenFrame)
+                    {
+                        player = &state;
+                        break;
+                    }
+
             auto skip = [&](TrailState const &state)
             {
-                return skipBase(state) || offscreen(state.rect, visible);
+                return (state.betweenFrame && !showBetweenFrames) ||
+                       (onlyClickRelease && &state != player && !isClick(state)) ||
+                       !inPass(state) || offscreen(state.rect, visible);
+            };
+            auto ageOf = [&](TrailState const &state)
+            {
+                return &state == player ? 1.f : sampleAge(state, settings, now);
             };
 
             if (settings.globalLayerOrder)
@@ -227,7 +233,7 @@ namespace hitboxtrail::trailrenderer
                 {
                     if (skip(state))
                         continue;
-                    auto age = sampleAge(state, settings, now);
+                    auto age = ageOf(state);
                     if (age > 0.f)
                         m_batch.push_back({&state, age});
                 }
@@ -241,7 +247,7 @@ namespace hitboxtrail::trailrenderer
                 {
                     if (skip(state))
                         continue;
-                    auto age = sampleAge(state, settings, now);
+                    auto age = ageOf(state);
                     if (age > 0.f)
                         drawAll(state, age, settings, emit);
                 }
@@ -334,7 +340,8 @@ namespace hitboxtrail::trailrenderer
                     return;
                 auto thickness = settings.masterThick * settings.rotThick[trailsettings::thickIndex(state.mode)][isMini];
                 auto colors = layerColors(state, settings.rotCol, settings.colorClicks, age, settings);
-                trailgeometry::appendRect(emit, state.rect, thickness, colors.fill, colors.outline, state.rotation);
+                trailgeometry::appendRect(emit, state.rect, thickness, colors.fill, colors.outline, state.rotation,
+                                          state.rotationCorners ? &*state.rotationCorners : nullptr);
                 return;
             }
             }

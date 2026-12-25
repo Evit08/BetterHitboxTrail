@@ -2,7 +2,9 @@
 #include "trail/LineStroke.hpp"
 #include "ModDetection.hpp"
 #include "TpsSync.hpp"
+#include <Geode/binding/OBB2D.hpp>
 #include <algorithm>
+#include <utility>
 
 using namespace geode::prelude;
 
@@ -41,14 +43,28 @@ namespace hitboxtrail
         m_capture.reset();
         m_viewingCarriedTrail = false;
         m_recordedDeathFrame = false;
+        m_collisionRotations = {};
         m_lastLineTickTime.reset();
         ModDetection::refresh();
         setDrawing(nullptr, false);
         m_mesh = {};
     }
 
+    void TrailNode::rememberRotation(GJBaseGameLayer *layer, PlayerObject *player)
+    {
+        // GD updates visual rotation after checkCollisions, before either trail hook.
+        // Read the cached OBB without forcing GD to refresh a dirty collision box.
+        auto &sample = m_collisionRotations[player == layer->m_player2];
+        sample.angle = player->getRotation();
+        if (player->m_orientedBox && !player->m_isOrientedBoxDirty)
+            sample.corners = player->m_orientedBox->m_corners;
+        else
+            sample.corners.reset();
+    }
+
     bool TrailNode::capture(GJBaseGameLayer *layer, double stepSeconds)
     {
+        auto rotations = std::exchange(m_collisionRotations, {});
         if (auto editor = typeinfo_cast<LevelEditorLayer *>(layer);
             editor && editor->m_playbackMode != PlaybackMode::Playing)
             return false;
@@ -85,9 +101,9 @@ namespace hitboxtrail
         if (p1Dead || p2Dead)
         {
             // Save the final position once, then keep that frozen trail visible after death.
-            m_capture.record(layer->m_player1, m_capture.player1(), captureSettings, {.allowDead = true});
+            m_capture.record(layer->m_player1, m_capture.player1(), captureSettings, {.allowDead = true}, rotations[0]);
             if (layer->m_player2 && layer->m_player2->isRunning())
-                m_capture.record(layer->m_player2, m_capture.player2(), captureSettings, {.allowDead = true});
+                m_capture.record(layer->m_player2, m_capture.player2(), captureSettings, {.allowDead = true}, rotations[1]);
             m_capture.trimToMax(length);
             m_recordedDeathFrame = true;
             ModDetection::refresh();
@@ -101,25 +117,25 @@ namespace hitboxtrail
         {
             m_capture.suspendTimedSampling();
             m_capture.record(layer->m_player1, m_capture.player1(), captureSettings,
-                             {.sampleThisTick = captureSettings.forceSingle});
+                             {.sampleThisTick = captureSettings.forceSingle}, rotations[0]);
             if (layer->m_player2 && layer->m_player2->isRunning())
                 m_capture.record(layer->m_player2, m_capture.player2(), captureSettings,
-                                 {.sampleThisTick = captureSettings.forceSingle});
+                                 {.sampleThisTick = captureSettings.forceSingle}, rotations[1]);
         }
         else if (captureRate >= 240)
         {
             m_capture.suspendTimedSampling();
-            m_capture.record(layer->m_player1, m_capture.player1(), captureSettings, {});
+            m_capture.record(layer->m_player1, m_capture.player1(), captureSettings, {}, rotations[0]);
             if (layer->m_player2 && layer->m_player2->isRunning())
-                m_capture.record(layer->m_player2, m_capture.player2(), captureSettings, {});
+                m_capture.record(layer->m_player2, m_capture.player2(), captureSettings, {}, rotations[1]);
         }
         else
         {
             m_capture.recordTimedTick(layer->m_player1, m_capture.player1(), captureRate,
-                                      gameTime, stepSeconds, captureSettings.forceSingle);
+                                      gameTime, stepSeconds, captureSettings.forceSingle, rotations[0]);
             if (layer->m_player2 && layer->m_player2->isRunning())
                 m_capture.recordTimedTick(layer->m_player2, m_capture.player2(), captureRate,
-                                          gameTime, stepSeconds, captureSettings.forceSingle);
+                                          gameTime, stepSeconds, captureSettings.forceSingle, rotations[1]);
         }
 
         m_capture.trimToMax(length);

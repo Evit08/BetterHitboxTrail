@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -35,8 +34,10 @@ namespace hitboxtrail
         constexpr float kTabButtonScale = 0.9f;
         constexpr float kToggleLabelMax = 205.f * kSettingScale;
         constexpr float kNumberLabelMax = 120.f * kSettingScale;
+#ifndef GEODE_IS_MOBILE
         constexpr float kChoiceLabelMax = 84.f * kSettingScale;
         constexpr float kChoiceValueMax = 96.f * kSettingScale;
+#endif
         constexpr float kResetMargin = 6.f;
         constexpr float kResetScale = 0.54f;
         constexpr float kSwatchScale = 0.4f * kSettingScale;
@@ -89,7 +90,7 @@ namespace hitboxtrail
             float popupW, popupH;
             float rootOffsetY;
             float tabX, tabY, tabW, tabH;
-            float contentX, contentY, contentW, contentH;
+            float contentX, contentW, contentH;
             float sidebarFirstY, sidebarSpacing;
             float firstRowY;
         };
@@ -116,21 +117,19 @@ namespace hitboxtrail
             l.contentH = std::max(rowsH, l.tabH);
 
             auto panelsW = l.tabW + kPanelGap + l.contentW;
-            auto tallest = std::max(l.tabH, l.contentH);
             l.popupW = panelsW + 2.f * kPopupMargin;
-            l.popupH = tallest + kTitleSpace + kPopupMargin;
+            l.popupH = l.contentH + kTitleSpace + kPopupMargin;
 
-            l.rootOffsetY = -l.popupH / 2.f + kPopupMargin + tallest / 2.f + kPanelShiftY;
-            auto top = tallest / 2.f;
+            l.rootOffsetY = -l.popupH / 2.f + kPopupMargin + l.contentH / 2.f + kPanelShiftY;
+            auto top = l.contentH / 2.f;
             l.tabY = top - l.tabH / 2.f;
-            l.contentY = top - l.contentH / 2.f;
 
             auto left = -panelsW / 2.f;
             l.tabX = left + l.tabW / 2.f;
             l.contentX = left + l.tabW + kPanelGap + l.contentW / 2.f;
 
             l.sidebarFirstY = top - kTabPad - buttonH / 2.f;
-            l.firstRowY = l.contentY + l.contentH / 2.f - kRowHeight / 2.f;
+            l.firstRowY = top - kRowHeight / 2.f;
             return l;
         }
 
@@ -184,18 +183,6 @@ namespace hitboxtrail
         }
 #endif
 
-        char const *enabledKeyOf(HitboxLayer layer)
-        {
-            switch (layer)
-            {
-            case HitboxLayer::Main: return "square-hitbox-enabled";
-            case HitboxLayer::Blue: return "blue-hitbox-enabled";
-            case HitboxLayer::Circle: return "circle-hitbox-enabled";
-            case HitboxLayer::Rotation: return "rotation-hitbox-enabled";
-            }
-            return "";
-        }
-
         char const *layerInfoOf(HitboxLayer layer)
         {
             switch (layer)
@@ -210,20 +197,8 @@ namespace hitboxtrail
                 return "Handles collisions with circular hitboxes. "
                        "Drag the hitbox to adjust its Layer Order.";
             case HitboxLayer::Rotation:
-                return "Handles collisions with rotated spikes. A collision is registered only when both the square hitbox "
-                       "and the rotation hitbox make contact with the rotated spike. Drag the hitbox to adjust its Layer Order.";
-            }
-            return "";
-        }
-
-        char const *colorKeyOf(HitboxLayer layer)
-        {
-            switch (layer)
-            {
-            case HitboxLayer::Main: return "square-hitbox-color";
-            case HitboxLayer::Blue: return "blue-hitbox-color";
-            case HitboxLayer::Circle: return "circle-hitbox-color";
-            case HitboxLayer::Rotation: return "rotation-hitbox-color";
+                return "The square hitbox must touch the spike's axis-aligned bounds, and the rotation hitbox must "
+                       "touch the rotated spike. Drag the hitbox to adjust its Layer Order.";
             }
             return "";
         }
@@ -244,7 +219,6 @@ namespace hitboxtrail
             }
 
         private:
-            CCNode *m_root = nullptr;
             CCNode *m_pageRoot = nullptr;
             CCNode *m_rowParent = nullptr;
             PopupLayout m_layout{};
@@ -281,14 +255,14 @@ namespace hitboxtrail
                 addOverlay();
                 addOutline();
 
-                m_root = CCNode::create();
-                m_root->setPosition(center + CCPoint{0.f, m_layout.rootOffsetY});
-                m_mainLayer->addChild(m_root);
-                addPanel(m_root, {m_layout.tabX, m_layout.tabY}, {m_layout.tabW, m_layout.tabH});
-                addPanel(m_root, {m_layout.contentX, m_layout.contentY}, {m_layout.contentW, m_layout.contentH});
+                auto root = CCNode::create();
+                root->setPosition(center + CCPoint{0.f, m_layout.rootOffsetY});
+                m_mainLayer->addChild(root);
+                addPanel(root, {m_layout.tabX, m_layout.tabY}, {m_layout.tabW, m_layout.tabH});
+                addPanel(root, {m_layout.contentX, 0.f}, {m_layout.contentW, m_layout.contentH});
 
                 m_pageRoot = CCNode::create();
-                m_root->addChild(m_pageRoot);
+                root->addChild(m_pageRoot);
 
                 addTitleResetButton();
                 m_title->setPositionX(m_title->getPositionX() - kTitleShiftX);
@@ -381,8 +355,7 @@ namespace hitboxtrail
                                                                           { FLAlertLayer::create(label, info, "OK")->show(); });
             }
 
-            CCMenu *toggleRow(char const *label, char const *key, std::optional<bool> fallback,
-                              char const *info = nullptr)
+            CCMenu *toggleRow(char const *label, char const *key, char const *info = nullptr)
             {
                 auto row = newRow();
                 auto toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.6f * kSettingScale, [this, key](CCMenuItemToggler *t)
@@ -393,10 +366,7 @@ namespace hitboxtrail
                     if (std::string_view(key) == "line-trail")
                         rebuildLater();
                 });
-                if (fallback)
-                    toggler->toggle(Mod::get()->getSavedValue<bool>(key, *fallback));
-                else
-                    toggler->toggle(trailsettings::loadBool(key));
+                toggler->toggle(trailsettings::loadBool(key));
                 row->addChild(toggler);
                 auto text = CCLabelBMFont::create(label, "bigFont.fnt");
                 fitWidth(text, 0.5f * kSettingScale, info ? kToggleLabelMax - kInfoWidth : kToggleLabelMax);
@@ -406,6 +376,7 @@ namespace hitboxtrail
                 return row;
             }
 
+#ifndef GEODE_IS_MOBILE
             void addChoice(char const *label, char const *key, char const *fallback,
                            std::vector<std::string> const &options, bool geodeSetting = false,
                            char const *info = nullptr)
@@ -465,7 +436,6 @@ namespace hitboxtrail
                 row->addChild(right);
             }
 
-#ifndef GEODE_IS_MOBILE
             void addOpenKey()
             {
                 auto row = newRow();
@@ -750,7 +720,7 @@ namespace hitboxtrail
                 auto scroll = ScrollLayer::create(CCSize{m_layout.contentW, m_layout.contentH}, true, true);
                 scroll->ignoreAnchorPointForPosition(false);
                 scroll->setAnchorPoint({0.f, 0.f});
-                scroll->setPosition({m_layout.contentX - m_layout.contentW / 2.f, m_layout.contentY - m_layout.contentH / 2.f});
+                scroll->setPosition({m_layout.contentX - m_layout.contentW / 2.f, -m_layout.contentH / 2.f});
                 scroll->m_contentLayer->setContentSize({m_layout.contentW, height});
                 m_pageRoot->addChild(scroll);
                 m_rowParent = scroll->m_contentLayer;
@@ -763,7 +733,7 @@ namespace hitboxtrail
             {
                 scroll->scrollToTop();
                 auto bar = Scrollbar::create(scroll, Scrollbar::Style::GDScrollbar);
-                bar->setPosition({m_layout.contentX + m_layout.contentW / 2.f - kScrollbarInset, m_layout.contentY});
+                bar->setPosition({m_layout.contentX + m_layout.contentW / 2.f - kScrollbarInset, 0.f});
                 m_pageRoot->addChild(bar);
             }
 
@@ -781,12 +751,12 @@ namespace hitboxtrail
                 {
                 case 0: // General
                 {
-                    toggleRow("Hitbox Trail", "hitbox-trail-enabled", true);
-                    toggleRow("Show on Death", "hitbox-trail-on-death", true);
-                    toggleRow("Always Show", "always-show-hitbox-trail", false);
-                    toggleRow("Only Player", "only-player-enabled", false);
-                    toggleRow("Only Click", "only-click-enabled", false);
-                    toggleRow("Mod Detection", "mod-detection", true,
+                    toggleRow("Hitbox Trail", "hitbox-trail-enabled");
+                    toggleRow("Show on Death", "hitbox-trail-on-death");
+                    toggleRow("Always Show", "always-show-hitbox-trail");
+                    toggleRow("Only Player", "only-player-enabled");
+                    toggleRow("Only Click", "only-click-enabled");
+                    toggleRow("Mod Detection", "mod-detection",
                               "Automatically turns on the hitbox trail when Show Hitboxes is enabled in MegaHack, QOLMod, or Eclipse.");
                     break;
                 }
@@ -797,13 +767,13 @@ namespace hitboxtrail
                     constexpr int kLast = static_cast<int>(kHitboxLayerCount) - 1;
                     for (int pos = kLast; pos >= 0; --pos)
                     {
-                        auto row = toggleRow(trailsettings::layerLabel(order[pos]), enabledKeyOf(order[pos]), true,
+                        auto row = toggleRow(trailsettings::layerLabel(order[pos]), trailsettings::enabledKeyOf(order[pos]),
                                              layerInfoOf(order[pos]));
-                        addColor(row, colorKeyOf(order[pos]));
+                        addColor(row, trailsettings::colorKeyOf(order[pos]));
                         m_layerRows.push_back(row);
                     }
 
-                    toggleRow("Global Layer Order", "global-layer-order", false,
+                    toggleRow("Global Layer Order", "global-layer-order",
                               "Draws hitboxes in layer order across the whole trail.");
                     break;
                 }
@@ -811,7 +781,7 @@ namespace hitboxtrail
                 case 2: // Trail
                 {
                     addNumber({"Length", "trail-length", 240, 1, 10, 1, 1024, true});
-                    toggleRow("Unlimited", "trail-no-limit", false,
+                    toggleRow("Unlimited", "trail-no-limit",
                               "Uses camera culling during gameplay. The full trail is shown when you enter the editor.");
                     auto opacity = addNumber({"Opacity", "opacity", 1.0, 100, 5, 0, 100, false});
                     if (lineTrail)
@@ -822,28 +792,28 @@ namespace hitboxtrail
 
                 case 3: // Clicks
                 {
-                    auto clicks = toggleRow("Color Clicks", "color-clicks", true,
+                    auto clicks = toggleRow("Color Clicks", "color-clicks",
                                             "Colors hitboxes on press and release. "
                                             "For sub-tick inputs, adds a hitbox at the input position.");
                     addColor(clicks, "click-color");
                     addColor(clicks, "release-color");
-                    toggleRow("Draw on Top", "click-release-on-top", true);
-                    auto held = toggleRow("Color when Held", "color-when-held", true);
+                    toggleRow("Draw on Top", "click-release-on-top");
+                    auto held = toggleRow("Color when Held", "color-when-held");
                     addColor(held, "hold-color");
-                    toggleRow("Solid Hitbox Color Clicks", "blue-hitbox-color-clicks", false);
+                    toggleRow("Solid Hitbox Color Clicks", "blue-hitbox-color-clicks");
                     break;
                 }
 
                 case 4: // Visuals
                 {
-                    auto fill = toggleRow("Fill Hitbox", "fill-hitbox", false);
+                    auto fill = toggleRow("Fill Hitbox", "fill-hitbox");
                     auto fillOpacity = addNumber({"Fill Opacity", "fill-opacity", 0.25, 100, 5, 0, 100, false});
-                    auto fade = toggleRow("Fade with Age", "fade-with-age", false);
+                    auto fade = toggleRow("Fade with Age", "fade-with-age");
                     auto fadeTime = addNumber({"Fade Time", "fade-duration", trailfade::kDefaultDuration, 1000, 50, 50, 60000, false, "ms"});
                     if (lineTrail)
                         for (auto row : {fill, fillOpacity, fade, fadeTime})
                             disableRow(row);
-                    auto line = toggleRow("Line Trail", "line-trail", false,
+                    auto line = toggleRow("Line Trail", "line-trail",
                                           "Shows the hitbox trail as a line and clicks as dots.");
                     addColor(line, "line-trail-color");
                     break;
@@ -864,13 +834,12 @@ namespace hitboxtrail
 
                 case 6: // Highlight
                 {
-                    toggleRow("Highlight Collisions", "highlight-collisions", true,
+                    toggleRow("Highlight Collisions", "highlight-collisions",
                               "Highlights death contacts, including deaths prevented by Noclip.");
-                    toggleRow("Highlight Contacts", "highlight-contacts", false,
+                    toggleRow("Highlight Contacts", "highlight-contacts",
                               "Highlights non-lethal contacts (e.g., orbs, portals, triggers, slopes).");
                     addFixedHighlightColors();
                     toggleRow("Complementary Highlight Color", trailsettings::kComplementaryHighlightColorKey,
-                              std::nullopt,
                               "Uses the opposite of the hitbox color for highlights. "
                               "When off, uses the colors selected above.");
                     break;

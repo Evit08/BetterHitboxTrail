@@ -18,6 +18,7 @@ namespace hitboxtrail
         void draw() override;
 
         void resetTrails();
+        void rememberRotation(GJBaseGameLayer *layer, PlayerObject *player);
         bool capture(GJBaseGameLayer *layer, double stepSeconds);
         void refreshDrawing(GJBaseGameLayer *layer);
         void refreshModVisibility(GJBaseGameLayer *layer);
@@ -51,6 +52,7 @@ namespace hitboxtrail
         trailgeometry::TrailMesh m_mesh;
         trailgeometry::TrailMeshBuffer m_meshBuffer;
         trailcapture::TrailCapture m_capture;
+        std::array<trailcapture::CollisionRotation, 2> m_collisionRotations{};
         trailsettings::TrailSettings m_settings;
         trailrenderer::TrailRenderer m_renderer;
         bool m_showingTrail = false;

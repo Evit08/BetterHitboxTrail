@@ -30,9 +30,6 @@ namespace hitboxtrail::trailgeometry
         void draw(TrailMesh &mesh)
         {
             using Vertex = TrailMesh::Vertex;
-            if (mesh.vertices().empty())
-                return;
-
             bool create = !m_buffers[0];
             if (create)
                 glGenBuffers(2, m_buffers);

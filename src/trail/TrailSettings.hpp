@@ -132,11 +132,12 @@ namespace hitboxtrail::trailsettings
     // Layer draw order, bottom to top. Stored with the other in-game popup options.
     std::array<HitboxLayer, kHitboxLayerCount> loadLayerOrder();
     void saveLayerOrder(std::array<HitboxLayer, kHitboxLayerCount> const &order);
+    char const *enabledKeyOf(HitboxLayer layer);
+    char const *colorKeyOf(HitboxLayer layer);
     char const *layerLabel(HitboxLayer layer);
 
     cocos2d::ccColor3B loadColor(char const *key);
     void saveColor(char const *key, cocos2d::ccColor3B color);
-    void resetColors();
     // Resets every setting saved by the in-game menus.
     void resetAll();
 

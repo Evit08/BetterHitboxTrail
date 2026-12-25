@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Geode/Geode.hpp>
+#include <array>
+#include <optional>
 #include <cstddef>
 #include <deque>
 #include <iterator>
@@ -9,14 +11,9 @@ namespace hitboxtrail
 {
     enum class GameMode
     {
-        Cube,
-        Ship,
-        Ball,
-        Ufo,
+        Normal,
         Wave,
-        Robot,
-        Spider,
-        Swing
+        Spider
     };
 
     // Hitbox layers drawn for every trail state. Default draw order is the declaration
@@ -37,6 +34,8 @@ namespace hitboxtrail
         bool lineMarker = false;
     };
 
+    using RotationCorners = std::array<cocos2d::CCPoint, 4>;
+
     struct TrailState
     {
         cocos2d::CCRect rect;
@@ -49,7 +48,7 @@ namespace hitboxtrail
             Release,
             Hold
         } click = Click::None;
-        GameMode mode = GameMode::Cube;
+        GameMode mode = GameMode::Normal;
         float vehicleSize = 1.f;
         bool betweenFrame = false;
         TrailEffects effects; // Fits in the padding before capturedAt.
@@ -57,6 +56,7 @@ namespace hitboxtrail
         double capturedAt = 0.0; // Seconds on TrailCapture's game-time clock.
         cocos2d::CCPoint linePosition{}; // Player position at a line marker, independent of the hitbox.
         bool followsClick = false; // Previous sample is this tick's between-frame input.
+        std::optional<RotationCorners> rotationCorners{}; // Only exact physics samples have an OBB.
     };
 
     template <class Sample>

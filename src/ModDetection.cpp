@@ -11,7 +11,6 @@
 #include "TrailNode.hpp"
 #include <Geode/loader/GameEvent.hpp>
 #include <Windows.h>
-#include <compare>
 #include <cstddef>
 #include <functional>
 #include <unordered_map>
@@ -22,15 +21,7 @@ namespace hackpro
     class Tag
     {
     public:
-        explicit constexpr Tag(std::size_t n) noexcept : m_tag(n) {}
-        constexpr Tag() noexcept : Tag(0) {}
-
-        [[nodiscard]] constexpr std::size_t get() const noexcept { return m_tag; }
-
-        constexpr auto operator<=>(const Tag &) const noexcept = default;
-
-    private:
-        std::size_t m_tag;
+        std::size_t value;
     };
 }
 #endif

@@ -130,7 +130,7 @@ namespace hitboxtrail
                 return GameMode::Wave;
             if (player->m_isSpider)
                 return GameMode::Spider;
-            return GameMode::Cube;
+            return GameMode::Normal;
         }
 
         bool overlayEnabled()
@@ -211,6 +211,17 @@ namespace hitboxtrail
             CollisionKind kind;
         };
 
+        bool isHazard(GameObject const *object)
+        {
+            return object->m_objectType == GameObjectType::Hazard ||
+                   object->m_objectType == GameObjectType::AnimatedHazard;
+        }
+
+        bool orientedBoxesOverlap(OBB2D *playerBox, OBB2D *objectBox)
+        {
+            return playerBox && objectBox && objectBox->overlaps1Way(playerBox) && playerBox->overlaps1Way(objectBox);
+        }
+
         bool testHazard(GJBaseGameLayer *layer, PlayerObject *player, GameObject *object,
                         cocos2d::CCRect const &playerRect)
         {
@@ -228,11 +239,12 @@ namespace hitboxtrail
                 return true;
             auto playerBox = player->getOrientedBox();
             auto objectBox = object->getOrientedBox();
-            return playerBox && objectBox && playerBox->overlaps1Way(objectBox) && objectBox->overlaps1Way(playerBox);
+            return orientedBoxesOverlap(playerBox, objectBox);
         }
 
         std::optional<CollisionArea> collisionArea(GJBaseGameLayer *layer,
-                                                   PlayerObject *player, GameObject *object)
+                                                   PlayerObject *player, GameObject *object,
+                                                   bool damagePass)
         {
             if (!layer || object->m_objectType == GameObjectType::Slope)
                 return std::nullopt;
@@ -267,10 +279,19 @@ namespace hitboxtrail
             else if (area.kind == CollisionKind::Square && object->m_shouldUseOuterOb)
             {
                 area.kind = CollisionKind::Rotation;
-                auto playerPolygon = orientedPolygon(player->getOrientedBox());
-                auto objectPolygon = orientedPolygon(object->getOrientedBox());
-                area.polygon = overlap(std::move(playerPolygon), objectPolygon);
-                area.polygon = overlap(std::move(area.polygon), playerBox.corners());
+                // GD tests the two axis-aligned bounds independently of the two OBBs.
+                // Pre-response hazard samples may later be promoted to damage.
+                bool damageGeometry = damagePass || isHazard(object);
+                if (damageGeometry && !player->getObjectRect().intersectsRect(object->getObjectRect()))
+                    return std::nullopt;
+                auto playerObb = player->getOrientedBox();
+                auto objectObb = object->getOrientedBox();
+                if (damageGeometry && !orientedBoxesOverlap(playerObb, objectObb))
+                    return std::nullopt;
+                area.polygon = overlap(orientedPolygon(playerObb), orientedPolygon(objectObb));
+                // Preserve the existing footprint for non-lethal Highlight Contacts.
+                if (!damageGeometry)
+                    area.polygon = overlap(std::move(area.polygon), playerBox.corners());
             }
             else
             {
@@ -572,7 +593,7 @@ namespace hitboxtrail
     void CollisionOverlayNode::recordLive(GJBaseGameLayer *layer, PlayerObject *player, GameObject *object)
     {
         if (trailsettings::loadBool("highlight-contacts"))
-            if (auto sample = captureOverlap(layer, player, object))
+            if (auto sample = captureOverlap(layer, player, object, false))
                 recordOutcome(player, object, std::move(sample));
     }
 
@@ -597,11 +618,11 @@ namespace hitboxtrail
     }
 
     std::optional<CollisionOverlayNode::Snapshot> CollisionOverlayNode::captureOverlap(
-        GJBaseGameLayer *layer, PlayerObject *player, GameObject *object) const
+        GJBaseGameLayer *layer, PlayerObject *player, GameObject *object, bool damagePass) const
     {
         if (!overlayEnabled() || !player || player->m_isDead || !object || isRespawnSpike(layer, object))
             return std::nullopt;
-        auto area = collisionArea(layer, player, object);
+        auto area = collisionArea(layer, player, object, damagePass);
         if (!area)
             return std::nullopt;
         return Snapshot{std::move(area->polygon), area->kind};
@@ -635,8 +656,7 @@ namespace hitboxtrail
         auto allowsDamage = allowsDamageHighlight(layer, player);
         auto fatal = outcome != CollisionOutcome::Contact || player->m_isDead;
         // Keep normal-tick hazard candidates as fallback geometry for confirmed damage.
-        auto hazardCandidate = !fatal && (object->m_objectType == GameObjectType::Hazard ||
-                                          object->m_objectType == GameObjectType::AnimatedHazard);
+        auto hazardCandidate = !fatal && isHazard(object);
         if (hazardCandidate && !allowsDamage)
             return;
 

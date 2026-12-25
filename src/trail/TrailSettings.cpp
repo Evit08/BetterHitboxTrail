@@ -152,6 +152,30 @@ namespace hitboxtrail::trailsettings
         }
     }
 
+    char const *enabledKeyOf(HitboxLayer layer)
+    {
+        switch (layer)
+        {
+        case HitboxLayer::Main: return "square-hitbox-enabled";
+        case HitboxLayer::Blue: return "blue-hitbox-enabled";
+        case HitboxLayer::Circle: return "circle-hitbox-enabled";
+        case HitboxLayer::Rotation: return "rotation-hitbox-enabled";
+        }
+        return "";
+    }
+
+    char const *colorKeyOf(HitboxLayer layer)
+    {
+        switch (layer)
+        {
+        case HitboxLayer::Main: return "square-hitbox-color";
+        case HitboxLayer::Blue: return "blue-hitbox-color";
+        case HitboxLayer::Circle: return "circle-hitbox-color";
+        case HitboxLayer::Rotation: return "rotation-hitbox-color";
+        }
+        return "";
+    }
+
     char const *layerLabel(HitboxLayer layer)
     {
         switch (layer)
@@ -253,12 +277,6 @@ namespace hitboxtrail::trailsettings
         Mod::get()->setSavedValue<cocos2d::ccColor3B>(key, color);
     }
 
-    void resetColors()
-    {
-        for (auto key : kColorKeys)
-            saveColor(key, defaultColor(key));
-    }
-
     namespace
     {
         template <typename T, size_t N>
@@ -321,7 +339,8 @@ namespace hitboxtrail::trailsettings
 
         saveOpenMenuKey(kDefaultOpenMenuKey);
         saveLayerOrder(kDefaultLayerOrder);
-        resetColors();
+        for (auto key : kColorKeys)
+            saveColor(key, defaultColor(key));
     }
 
     cocos2d::enumKeyCodes loadOpenMenuKey()

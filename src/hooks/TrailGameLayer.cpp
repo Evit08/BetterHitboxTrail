@@ -101,6 +101,10 @@ class $modify(TrailGameLayer, GJBaseGameLayer)
 
         auto result = GJBaseGameLayer::checkCollisions(player, dt, ignoreDamage);
 
+        // A destroy request already captured the pose before the death response.
+        if (realPlayer && !pass.deathRequested && m_fields->trail)
+            m_fields->trail->rememberRotation(this, player);
+
         // The game's lethal hit result is independent of the death callback.
         // Bounds checks can return it before replacing the previous hazard list.
         auto checkHazardResult = overlay && pass.allowDamageHighlights && result == 1 &&
@@ -248,6 +252,10 @@ namespace hitboxtrail
     {
         auto pass = base_cast<TrailGameLayer *>(layer)->m_fields->collisionPass;
         if (pass && pass->player == player)
+        {
             pass->deathRequested = true;
+            if (auto trail = getTrail(layer))
+                trail->rememberRotation(layer, player);
+        }
     }
 }

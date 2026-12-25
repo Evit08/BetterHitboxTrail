@@ -84,9 +84,7 @@ namespace hitboxtrail
             return s_fallbackFont;
         }
     }
-#endif
 
-#ifndef GEODE_IS_MOBILE
     void beginOpenKeyCapture(std::function<void(cocos2d::enumKeyCodes)> done)
     {
         s_keyCapture = std::move(done);
@@ -96,9 +94,7 @@ namespace hitboxtrail
     {
         s_keyCapture = nullptr;
     }
-#endif
 
-#ifndef GEODE_IS_MOBILE
     void registerSettingsMenu()
     {
         ImGuiCocos::get().setup([] { loadMenuFonts(); }).draw([]
@@ -210,11 +206,7 @@ namespace hitboxtrail
                 checkbox("Always Show", "always-show-hitbox-trail");
                 ImGui::Separator();
 
-                bool onlyPlayer = trailsettings::loadBool("only-player-enabled");
-                if (ImGui::Checkbox("Only Player", &onlyPlayer)) {
-                    mod->setSavedValue<bool>("only-player-enabled", onlyPlayer);
-                    changed = true;
-                }
+                checkbox("Only Player", "only-player-enabled");
                 checkbox("Only Click", "only-click-enabled");
                 ImGui::Separator();
 
@@ -223,31 +215,13 @@ namespace hitboxtrail
                 constexpr int kLast = static_cast<int>(kHitboxLayerCount) - 1;
                 int moveFrom = -1;
                 int moveTo = -1;
-                auto enabledKeyOf = [](HitboxLayer layer) -> char const* {
-                    switch (layer) {
-                    case HitboxLayer::Main: return "square-hitbox-enabled";
-                    case HitboxLayer::Blue: return "blue-hitbox-enabled";
-                    case HitboxLayer::Circle: return "circle-hitbox-enabled";
-                    case HitboxLayer::Rotation: return "rotation-hitbox-enabled";
-                    }
-                    return "";
-                };
-                auto colorKeyOf = [](HitboxLayer layer) -> char const* {
-                    switch (layer) {
-                    case HitboxLayer::Main: return "square-hitbox-color";
-                    case HitboxLayer::Blue: return "blue-hitbox-color";
-                    case HitboxLayer::Circle: return "circle-hitbox-color";
-                    case HitboxLayer::Rotation: return "rotation-hitbox-color";
-                    }
-                    return "";
-                };
                 // A plain click toggles the hitbox; pressing and dragging the row reorders it.
                 static bool s_rowDragged = false;
                 auto rowStartY = ImGui::GetCursorScreenPos().y;
                 auto rowStep = ImGui::GetFrameHeightWithSpacing();
                 for (int pos = kLast; pos >= 0; --pos) {
                     auto label = trailsettings::layerLabel(order[pos]);
-                    auto enabledKey = enabledKeyOf(order[pos]);
+                    auto enabledKey = trailsettings::enabledKeyOf(order[pos]);
                     ImGui::PushID(enabledKey);
                     bool value = trailsettings::loadBool(enabledKey);
                     bool pressed = ImGui::Checkbox(label, &value);
@@ -259,7 +233,7 @@ namespace hitboxtrail
                     if (ImGui::IsMouseHoveringRect(labelMin, itemMax))
                         ImGui::SetTooltip("Drag the hitbox to change the Layer Order");
                     ImGui::SameLine();
-                    colorEdit("##color", colorKeyOf(order[pos]));
+                    colorEdit("##color", trailsettings::colorKeyOf(order[pos]));
                     if (active && ImGui::IsMouseDragging(0, 5.f))
                         s_rowDragged = true;
                     if (active && s_rowDragged) {

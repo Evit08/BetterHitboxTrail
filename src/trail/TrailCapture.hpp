@@ -33,6 +33,12 @@ namespace hitboxtrail::trailcapture
         }
     };
 
+    struct CollisionRotation
+    {
+        std::optional<float> angle;
+        std::optional<RotationCorners> corners;
+    };
+
     struct SampleOptions
     {
         bool allowDead = false;     // record even if the player is dead (final death frame)
@@ -59,10 +65,11 @@ namespace hitboxtrail::trailcapture
         }
         void suspendTimedSampling();
         void recordTimedTick(PlayerObject *player, PlayerTrail &trail, int captureRate,
-                             double gameTime, double stepSeconds, bool forceSingle = false);
+                             double gameTime, double stepSeconds, bool forceSingle = false,
+                             CollisionRotation const &rotation = {});
         void record(PlayerObject *player, PlayerTrail &trail,
                     trailsettings::CaptureSettings const &settings,
-                    SampleOptions const &options);
+                    SampleOptions const &options, CollisionRotation const &rotation = {});
         void captureEdge(bool isPlayer1, PlayerObject *player1, PlayerObject *player2,
                          trailsettings::CaptureSettings const &settings,
                          TrailState::Click buttonEdge = TrailState::Click::None);
