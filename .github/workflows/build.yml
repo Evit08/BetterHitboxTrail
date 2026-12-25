@@ -38,6 +38,8 @@ jobs:
         uses: geode-sdk/build-geode-mod@main
         with:
           combine: true
+          # Newer keyboard bindings access a protected method in Geode 6.1.0.
+          bindings-ref: 2124cd2ba5732390e49bc4b812d6e2c9c7f60c50
           target: ${{ matrix.config.target }}
 
   package:
